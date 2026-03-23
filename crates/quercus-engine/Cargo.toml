@@ -1,0 +1,7 @@
+[package]
+name = "quercus-engine"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+quercus-model = { path = "../quercus-model" }

@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "crates/quercus-model",
+    "crates/quercus-engine",
+]
+resolver = "2"
