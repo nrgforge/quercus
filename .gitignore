@@ -1,0 +1,23 @@
+# Rust
+/target/
+Cargo.lock
+
+# Node / Frontend
+node_modules/
+dist/
+
+# Tauri
+/src-tauri/target/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Scratch / spikes
+/scratch/
