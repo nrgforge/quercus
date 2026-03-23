@@ -82,12 +82,16 @@ This is the Tauri-specific glue. Each Tauri `#[command]` function calls the appr
 
 ### Module: Frontend
 **Purpose:** The operator and designer UI — Live View, Edit View, GO button, cue list, and all visual interaction.
-**Provenance:** Product Discovery §Operator, §Designer, §Emergency Operator; ADR-001; ADR-003
-**Owns:** Live View, Edit View, Lock (UI toggle), GO button, cue list display, drag-and-drop, cue note display, active cue dashboard, sound library panel
+**Provenance:** Product Discovery §Operator, §Designer, §Emergency Operator; ADR-001; ADR-003; ADR-007; ADR-008
+**Owns:** Live View, Edit View, Lock (UI toggle), GO button, cue list display, drag-and-drop (dnd-kit), cue note display, active cue dashboard, sound library panel, Storybook stories, Playwright screenshot baselines, axe-core accessibility checks
 **Depends on:** IPC Bridge (via Tauri invoke/channel)
 **Depended on by:** nothing
 
-TypeScript in Tauri's webview. The frontend is a display layer, not a logic layer (ADR-002). It sends commands and renders state. The specific framework (Svelte, SolidJS, Vue, React) is an implementation choice within this module — deferred to build time. Plain language vocabulary (ADR-003) governs all labels.
+React + TypeScript in Tauri's webview (ADR-007). The frontend is a display layer, not a logic layer (ADR-002). It sends commands and renders state. Plain language vocabulary (ADR-003) governs all labels.
+
+All stakeholder-facing components are developed in Storybook with stories covering their meaningful visual states (ADR-008). Playwright captures screenshot baselines of approved stories for automated regression detection. axe-core enforces WCAG 2.1 AA as an accessibility floor. Cognitive simplicity for the emergency operator (visual prominence of GO, cue note clarity) requires human review in Storybook — axe-core does not substitute for this.
+
+30Hz state updates from the Tauri Channel require attention to React rendering performance. `React.memo` and `useMemo` are the expected mitigation; if insufficient, SolidJS is the named fallback (ADR-007). Storybook stories verify static component states — the 30Hz streaming scenario requires a separate integration test during the IPC spike (ADR-002 risk).
 
 ## Responsibility Matrix
 
@@ -138,6 +142,9 @@ TypeScript in Tauri's webview. The frontend is a display layer, not a logic laye
 | GO button | Frontend | Product Discovery §Emergency Operator |
 | Drag-and-drop | Frontend | Product Discovery §Designer |
 | Cue note display | Frontend | Product Discovery §Operator |
+| Storybook stories (component states) | Frontend | ADR-008 |
+| Playwright screenshot baselines | Frontend | ADR-008 |
+| axe-core accessibility checks | Frontend | ADR-008 |
 
 ## Dependency Graph
 
@@ -227,6 +234,10 @@ Frontend → IPC Bridge → Cue Engine → Audio Playback
 | Panic invariant | Panic coverage | Tests verify panic in every application state | Invariant #2 |
 | Self-containment | Show file portability | Import test verifies no external path references | Invariant #4 |
 | Swap cost | Audio backend swap | Replacing Audio Playback internals touches ≤2 modules | ADR-002 (rodio fallback) |
+| Story coverage | Storybook stories for stakeholder-facing components | Every component serving the 3 UX bars (emergency operator, operator, designer) has stories for all meaningful states | ADR-008 |
+| Accessibility floor | axe-core results | Zero WCAG 2.1 AA violations on all stakeholder-facing stories | ADR-008 |
+| Screenshot baselines | Playwright screenshot tests | All approved stories have screenshot baselines; CI fails on unintended visual changes | ADR-008 |
+| React isolation | React/Storybook/Playwright imports | Appear only in Frontend module | ADR-007; ADR-008 |
 
 ## Test Architecture
 
@@ -241,6 +252,10 @@ Frontend → IPC Bridge → Cue Engine → Audio Playback
 | Show File → Cue Model | `roundtrip_serialization` | Serialize a CueList with all property variants to JSON and deserialize back — result equals original |
 | IPC Bridge → Cue Engine | `tauri_go_dispatches_to_engine` | Tauri GO command reaches engine and fires the on-deck cue |
 | IPC Bridge → Show File | `tauri_save_load_roundtrip` | Save via Tauri command, load via Tauri command, cue list matches |
+| Frontend → IPC Bridge | `go_button_dispatches_command` | Clicking GO in React triggers Tauri invoke, engine receives command |
+| Frontend (Storybook) | `component_states_render` | Each stakeholder-facing component renders all story states without error |
+| Frontend (Playwright) | `screenshot_baselines_match` | Approved story screenshots match current render |
+| Frontend (axe-core) | `accessibility_zero_violations` | All stakeholder-facing stories pass WCAG 2.1 AA |
 
 ### Invariant Enforcement Tests
 
@@ -261,6 +276,8 @@ Frontend → IPC Bridge → Cue Engine → Audio Playback
 - **Unit tests:** Verify logic within a single module. Cue Model: type construction, validation, identifier uniqueness. Cue Engine: playhead advancement, Then resolution, group scoping, lock enforcement — may mock Audio Playback. Audio Playback: kira command construction from domain types. Show File: serialization/deserialization, path handling.
 - **Integration tests:** Verify real data flow across module boundaries. Every edge in the dependency graph has at least one integration test using real types on both sides. Audio Playback integration tests require an audio device (or a test `SpeakerOutput` implementation that captures output without playing).
 - **Acceptance tests:** Verify scenarios end-to-end with full wiring. Cue Engine + Audio Playback + real Cue Model types. Show File roundtrip with real file I/O. IPC Bridge tests with Tauri test harness where available.
+- **Visual regression tests (Frontend):** Playwright screenshot comparisons against Storybook story baselines. Baselines established on macOS; CI runs against macOS baselines. Cross-platform visual correctness verified via manual spot-checks on Windows/Linux.
+- **Accessibility tests (Frontend):** axe-core runs against all stakeholder-facing Storybook stories. Zero WCAG 2.1 AA violations required. Does not substitute for human review of cognitive simplicity (emergency operator UX bar).
 
 ## Roadmap
 

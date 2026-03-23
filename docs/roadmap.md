@@ -1,7 +1,7 @@
 # Roadmap: Quercus
 
 **Generated:** 2026-03-23
-**Derived from:** System Design v1.0; ADR-001 through ADR-006
+**Derived from:** System Design v1.0 (amended); ADR-001 through ADR-008
 
 ## Work Packages
 
@@ -55,7 +55,7 @@
 - Active cue registry with state queries
 - Lock enforcement: reject edits, pass playback (invariant #5)
 
-**Scenarios covered:** GO and Playhead Advancement (6), Panic (4), Then Behavior (6), Delay (2), Cue Groups (7), Lock (2) — 27 of 37 scenarios.
+**Scenarios covered:** GO and Playhead Advancement (6), Panic (4), Then Behavior (6), Delay (2), Cue Groups (7), Lock (2) — 27 of 44 scenarios.
 
 **Dependencies:** WP-A (hard — cue types), WP-B (hard — audio operations)
 
@@ -94,20 +94,29 @@
 
 ---
 
-### WP-F: Frontend — Live View, Edit View, and Operator Interface
+### WP-F: Frontend — React UI with Storybook-Driven Development
 
-**Objective:** Build the operator and designer UI: GO button, cue list, views, drag-and-drop, cue notes.
+**Objective:** Build the operator and designer UI using React + TypeScript, developed component-by-component in Storybook with Playwright screenshot baselines and axe-core accessibility checks.
 
 **Changes:**
-- Choose frontend framework (Svelte, SolidJS, Vue, or React)
-- Live View: GO button, on-deck cue highlight, active cue dashboard, cue notes
-- Edit View: cue property editing, drag-and-drop reorder, timing configuration
-- Lock toggle
-- Sound library panel with drag-to-cue-list
-- Import via drag-and-drop from OS
-- State consumption from Tauri Channel (30Hz updates)
+- Initialize React + TypeScript in Tauri webview (ADR-007)
+- Set up Storybook with axe-core addon and Playwright screenshot integration (ADR-008)
+- Component library (developed in Storybook, each with stories for meaningful states):
+  - `GoButton` — visually dominant, emergency operator UX bar
+  - `CueRow` — states: on-deck, playing, paused, placeholder, locked
+  - `CueList` — ordered list with drag-and-drop reorder (dnd-kit)
+  - `CueNoteDisplay` — prominently visible for on-deck cue
+  - `ActiveCueDashboard` — real-time position/level for all active cues (30Hz)
+  - `SoundLibraryPanel` — drag-to-cue-list
+- Live View: compose components for operator workflow
+- Edit View: compose components for designer workflow with property editing, timing configuration
+- Lock toggle (disables edit controls visually, invariant #5)
+- Import via drag-and-drop from OS file manager
+- State consumption from Tauri Channel (30Hz updates, `React.memo`/`useMemo` for performance)
+- Playwright screenshot baselines for all approved stories (macOS primary)
+- axe-core zero-violation target on all stakeholder-facing stories
 
-**Scenarios covered:** All scenarios have UI implications; directly: Lock (2), Import/Sound Library (2), GO (via UI button).
+**Scenarios covered:** Component-Driven Frontend (7), Lock (2), Import/Sound Library (2), GO (via UI button), Tauri IPC Integration (2 — frontend side) — 13 scenarios directly, all others have UI implications.
 
 **Dependencies:** WP-E (hard — needs IPC bridge for all communication)
 
@@ -153,13 +162,11 @@ The engine can load a `.quercus` show file from disk and run it. A show can be a
 
 ### TS-4: Full Application (after all WPs)
 
-The complete Tauri desktop application. Frontend renders Live View and Edit View, communicates with the Rust backend via IPC. All 37 scenarios are verifiable through the UI.
+The complete Tauri desktop application. React frontend renders Live View and Edit View, communicates with the Rust backend via IPC. All 44 scenarios are verifiable through the UI. Storybook provides a component catalog with screenshot baselines and accessibility checks. The emergency operator can walk up to Live View and operate the show from the GO button and cue notes alone.
 
 ## Open Decision Points
 
-- **Frontend framework:** The choice between Svelte, SolidJS, Vue, and React is deferred to WP-F. All work with Tauri. The builder should choose based on familiarity, bundle size, and reactivity model suitability for real-time state updates.
-
-- **30Hz state streaming validation:** ADR-002 flags the Tauri v2 Channel at 30Hz as an unvalidated assumption, particularly on Windows. A spike during or after WP-B (at TS-1) should verify this before investing in IPC Bridge implementation.
+- **30Hz state streaming + React rendering validation:** ADR-002 flags the Tauri v2 Channel at 30Hz as an unvalidated assumption, particularly on Windows. ADR-007 adds a second unvalidated assumption: React's virtual DOM rendering at 30Hz with memoization. The spike during or after WP-B (at TS-1) should validate both the IPC throughput and a React rendering test with 10+ active cue state objects. If React memoization proves insufficient, SolidJS is the named fallback (ADR-007).
 
 - **Cue Engine timer implementation:** Delay and "Then: play next after [duration]" require timing. Options: kira's clock system, `tokio` timers, or `std::thread::sleep` in a dedicated thread. The choice depends on whether timing needs sample-accuracy (kira clock) or millisecond-accuracy (tokio/std) is sufficient.
 

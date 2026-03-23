@@ -21,12 +21,14 @@ Quercus is an open-source, cross-platform theater sound cueing application — a
 | `decisions/adr-004-show-file-format.md` | .quercus directory bundle format |
 | `decisions/adr-005-then-group-semantics.md` | Then behavior and cue group interaction |
 | `decisions/adr-006-output-abstraction.md` | SpeakerOutput trait abstraction |
+| `decisions/adr-007-react-frontend-framework.md` | React + TypeScript as frontend framework |
+| `decisions/adr-008-component-driven-ui-development.md` | Storybook + Playwright + axe-core development workflow |
 
 ### Design Documents
 | File | Description |
 |------|-------------|
 | `domain-model.md` | Domain vocabulary: 22 concepts, 13 actions, 9 invariants |
-| `scenarios.md` | 37 behavior scenarios across 10 features |
+| `scenarios.md` | 44 behavior scenarios across 11 features |
 | `system-design.md` | 6 modules, responsibility matrix, dependency graph, test architecture |
 | `product-discovery.md` | Stakeholder map, jobs, mental models, value tensions, assumption inversions |
 | `roadmap.md` | Work packages WP-A through WP-F with classified dependencies and transition states |
@@ -38,6 +40,7 @@ Quercus is an open-source, cross-platform theater sound cueing application — a
 | `essays/audits/citation-audit-001.md` | Citation verification of essay 001 |
 | `essays/audits/argument-audit-001.md` | Argument audit of essay 001 |
 | `essays/audits/argument-audit-decide-001.md` | Argument audit of ADRs 001–006 |
+| `essays/audits/argument-audit-decide-002.md` | Argument audit of ADRs 007–008 |
 | `essays/research-logs/001-theater-sound-cueing-landscape.md` | Research log for essay 001 |
 | `essays/reflections/001-theater-sound-cueing-landscape.md` | Post-research reflections on essay 001 |
 
@@ -45,7 +48,7 @@ Quercus is an open-source, cross-platform theater sound cueing application — a
 
 ## What are the key decisions?
 
-All six ADRs are Accepted status.
+All eight ADRs are Accepted status.
 
 - **ADR-001** — Use Tauri v2 as the desktop shell (cross-platform, Rust backend, webview UI)
 - **ADR-002** — Use kira + Symphonia + CPAL as the audio stack (pure Rust, no native dependencies)
@@ -53,6 +56,8 @@ All six ADRs are Accepted status.
 - **ADR-004** — Store show files as .quercus directory bundles (human-readable, asset-portable)
 - **ADR-005** — Define Then-group semantics explicitly (sequential trigger behavior for cue groups)
 - **ADR-006** — Abstract speaker output behind a SpeakerOutput trait (testable, swappable backends)
+- **ADR-007** — Use React + TypeScript as the frontend framework (user familiarity, ecosystem maturity)
+- **ADR-008** — Component-driven UI with Storybook, Playwright screenshots, axe-core (shared visual contract for AI-assisted development)
 
 ---
 
