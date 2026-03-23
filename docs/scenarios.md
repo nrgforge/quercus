@@ -210,6 +210,43 @@
 **When** the designer drags it onto a position in the cue list
 **Then** a new cue is created at that position referencing the sound
 
+## Feature: Component-Driven Frontend
+
+### Scenario: GO button is visually dominant in Live View
+**Given** the Live View is rendered
+**When** a non-technical person glances at the screen
+**Then** the GO button is the largest interactive element, visually dominant, and identifiable without reading labels (invariant #1; emergency operator UX bar)
+
+### Scenario: Cue note is visible without interaction
+**Given** the Live View is rendered with an on-deck cue that has a cue note
+**When** the operator looks at the screen
+**Then** the cue note text is visible in the default viewport without scrolling, clicking, or hovering
+
+### Scenario: CueRow states are visually distinguishable
+**Given** a CueRow component rendered in its meaningful states: on-deck, playing, paused, placeholder, and locked
+**When** the states are compared side by side
+**Then** each state is visually distinguishable from every other state without reading text labels
+
+### Scenario: Drag-and-drop reorder in Edit View
+**Given** the Edit View is rendered with cues [A, B, C] and the lock is off
+**When** the designer drags cue C above cue A
+**Then** the cue list order becomes [C, A, B] and the reorder action is dispatched to the Cue Engine via IPC
+
+### Scenario: Edit View controls disabled when locked
+**Given** the Edit View is rendered with the lock enabled
+**When** the designer attempts to drag-reorder, delete, or modify cue properties
+**Then** all edit controls are visually disabled and no edit actions are dispatched (invariant #5)
+
+### Scenario: All stakeholder-facing components pass accessibility checks
+**Given** all Storybook stories for stakeholder-facing components (Live View, Edit View, GO button, cue list, active cue dashboard)
+**When** axe-core runs against each story
+**Then** zero WCAG 2.1 AA violations are reported
+
+### Scenario: Screenshot regression detects unintended visual change
+**Given** Playwright screenshot baselines exist for approved Storybook stories
+**When** a code change modifies a component's rendered output without updating the baseline
+**Then** the Playwright screenshot comparison test fails, flagging the difference
+
 ## Feature: Integration — Tauri IPC to Audio Engine
 
 ### Scenario: GO command flows from frontend to Rust engine

@@ -18,6 +18,8 @@
 | Tauri v2 as desktop shell | Constraint | ADR-001 |
 | kira + Symphonia + CPAL audio stack | Constraint | ADR-002 |
 | Cross-platform: Windows, macOS, Linux | Constraint | ADR-001; Essay §Problem |
+| React + TypeScript frontend | Constraint | ADR-007 |
+| Component-driven development (Storybook + Playwright + axe-core) | Constraint | ADR-008 |
 | Show files self-contained | Constraint | ADR-004; Invariant #4 |
 | Plain language vocabulary | Constraint | ADR-003 |
 | Single-machine, single-output for MVP | Scale | ADR-006; Essay §Approach |
@@ -268,3 +270,4 @@ See [`./docs/roadmap.md`](./docs/roadmap.md) for the current roadmap — work pa
 
 | # | Date | What Changed | Trigger | Provenance | Status |
 |---|------|-------------|---------|------------|--------|
+| 1 | 2026-03-23 | Added React + TypeScript constraint, Storybook/Playwright/axe-core constraint to Architectural Drivers; Frontend module updated to specify React | ADR-007, ADR-008 | Product Discovery §Emergency Operator; ADR-001 deferred choice | Applied |
