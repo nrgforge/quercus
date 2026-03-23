@@ -105,6 +105,8 @@
 
 - **GOTO cues and meta-loops (future).** A Then behavior could target a specific cue by identifier ("then: go to cue 24") rather than just "play next." This would enable backward jumps that create meta-loops at the cue list level — e.g., structuring a piece of music as intro → verse → chorus → go to verse, advance after N iterations. Requires iteration tracking and an exit condition. Not MVP, but the Then model and Cue Group nesting should not preclude this. *(Source: user, 2026-03-23)*
 
+- **Per-cue muting in edit mode.** During show design, the operator may want to mute individual cues/channels to isolate and audition specific layers of a soundscape. Standard in DAWs and QLab. Sits at the intersection of Cue Engine state (which cues are muted) and Audio Playback (skip playback calls for muted cues). Not MVP — park until the editing workflow is better understood. *(Source: user, 2026-03-23)*
+
 ## Amendment Log
 
 | # | Date | Invariant | Change | Propagation |

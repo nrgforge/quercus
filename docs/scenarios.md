@@ -54,6 +54,11 @@
 **When** the operator presses Panic
 **Then** all active cues begin fading out (invariant #2)
 
+### Scenario: Panic resets the playhead
+**Given** the playhead was on cue A, then the operator pressed GO three times (firing A, B, C)
+**When** the operator presses Panic (and the panic resolves — fade completes or second press hard-stops)
+**Then** the playhead resets to cue A (the position it was at before the sequence of GOs that produced the active cues)
+
 ## Feature: Then Behavior (Cue Chaining)
 
 ### Scenario: Then wait for GO holds the playhead

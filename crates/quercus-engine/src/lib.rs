@@ -35,6 +35,9 @@ pub struct CueEngine {
     active_cues: Vec<ActiveCue>,
     panic_state: PanicState,
     panic_fade_duration: f64,
+    /// Playhead position before the first GO that produced active cues.
+    /// Used to reset after panic resolves.
+    pre_active_playhead: Option<usize>,
 }
 
 impl CueEngine {
@@ -47,6 +50,7 @@ impl CueEngine {
             active_cues: Vec::new(),
             panic_state: PanicState::Normal,
             panic_fade_duration: 3.0,
+            pre_active_playhead: None,
         }
     }
 
@@ -69,6 +73,10 @@ impl CueEngine {
     /// GO is unconditional — works regardless of lock state or view (invariants #1, #5).
     pub fn go(&mut self) {
         if let Some(cue) = self.cue_list.get(self.playhead) {
+            // Snapshot playhead before first active cue (for panic reset)
+            if self.active_cues.is_empty() && !cue.is_placeholder {
+                self.pre_active_playhead = Some(self.playhead);
+            }
             // Placeholder cues fire silently — no audio (invariant #9)
             if !cue.is_placeholder {
                 if let Ok(handle) = self.playback.play(cue) {
@@ -98,6 +106,10 @@ impl CueEngine {
                     let _ = self.playback.stop(active.handle);
                 }
                 self.active_cues.clear();
+                // Reset playhead to where it was before the active sequence
+                if let Some(pos) = self.pre_active_playhead.take() {
+                    self.playhead = pos;
+                }
                 self.panic_state = PanicState::Normal;
             }
         }

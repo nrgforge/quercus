@@ -83,6 +83,44 @@ fn second_panic_hard_stops_during_fade() {
         ]
     );
     assert_eq!(engine.panic_state(), PanicState::Normal);
+
+    // Playhead reset to cue A (where it was before the sequence of GOs)
+    assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("A")));
+}
+
+/// Scenario: Panic resets the playhead
+/// Given the playhead was on cue A, then the operator pressed GO three times (firing A, B, C)
+/// When the operator presses Panic (double-tap to resolve)
+/// Then the playhead resets to cue A
+#[test]
+fn panic_resets_playhead() {
+    let ops = Rc::new(RefCell::new(Vec::new()));
+    let playback = RecordingPlayback::new(Rc::clone(&ops));
+
+    let cue_list = CueList::new(vec![
+        Cue::new(CueId::new("A"), Then::WaitForGo),
+        Cue::new(CueId::new("B"), Then::WaitForGo),
+        Cue::new(CueId::new("C"), Then::WaitForGo),
+        Cue::new(CueId::new("D"), Then::WaitForGo),
+    ]);
+
+    let mut engine = CueEngine::new(cue_list, Box::new(playback));
+
+    // Playhead starts on A
+    assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("A")));
+
+    // Fire A, B, C — playhead advances to D
+    engine.go();
+    engine.go();
+    engine.go();
+    assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("D")));
+
+    // Panic: fade then hard-stop
+    engine.panic(); // fade
+    engine.panic(); // hard-stop resolves
+
+    // Playhead resets to A — where it was before the sequence
+    assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("A")));
 }
 
 /// Scenario: Panic works regardless of lock state
