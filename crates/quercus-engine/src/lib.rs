@@ -8,6 +8,21 @@ pub struct PlaybackHandle(pub u64);
 /// The engine calls this to play sounds; the real implementation wraps kira.
 pub trait AudioPlayback {
     fn play(&self, cue: &Cue) -> Result<PlaybackHandle, String>;
+    fn fade_out(&self, handle: PlaybackHandle, duration: f64) -> Result<(), String>;
+    fn stop(&self, handle: PlaybackHandle) -> Result<(), String>;
+}
+
+/// Panic state — Normal or Fading (double-tap escalation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanicState {
+    Normal,
+    Fading,
+}
+
+/// An active cue — currently playing, tracked for panic.
+#[derive(Debug, Clone)]
+struct ActiveCue {
+    handle: PlaybackHandle,
 }
 
 /// The cueing state machine (domain model: Cue Engine).
@@ -17,6 +32,9 @@ pub struct CueEngine {
     playhead: usize,
     locked: bool,
     playback: Box<dyn AudioPlayback>,
+    active_cues: Vec<ActiveCue>,
+    panic_state: PanicState,
+    panic_fade_duration: f64,
 }
 
 impl CueEngine {
@@ -26,12 +44,25 @@ impl CueEngine {
             playhead: 0,
             locked: false,
             playback,
+            active_cues: Vec::new(),
+            panic_state: PanicState::Normal,
+            panic_fade_duration: 3.0,
         }
+    }
+
+    /// Set the panic fade duration in seconds.
+    pub fn set_panic_fade_duration(&mut self, duration: f64) {
+        self.panic_fade_duration = duration;
     }
 
     /// The on-deck cue — the next cue that will fire when GO is pressed.
     pub fn on_deck(&self) -> Option<&Cue> {
         self.cue_list.get(self.playhead)
+    }
+
+    /// Current panic state.
+    pub fn panic_state(&self) -> PanicState {
+        self.panic_state
     }
 
     /// Fire the on-deck cue and advance the playhead (invariant #1).
@@ -40,9 +71,35 @@ impl CueEngine {
         if let Some(cue) = self.cue_list.get(self.playhead) {
             // Placeholder cues fire silently — no audio (invariant #9)
             if !cue.is_placeholder {
-                let _ = self.playback.play(cue);
+                if let Ok(handle) = self.playback.play(cue) {
+                    self.active_cues.push(ActiveCue { handle });
+                }
             }
             self.playhead += 1;
+        }
+    }
+
+    /// Panic — fade or hard-stop all active cues (invariant #2).
+    /// First press: fade all active cues over the configured duration.
+    /// Second press (during fade): hard-stop all cues immediately.
+    /// Panic is unconditional — works regardless of lock state or view.
+    pub fn panic(&mut self) {
+        match self.panic_state {
+            PanicState::Normal => {
+                for active in &self.active_cues {
+                    let _ = self.playback.fade_out(active.handle, self.panic_fade_duration);
+                }
+                if !self.active_cues.is_empty() {
+                    self.panic_state = PanicState::Fading;
+                }
+            }
+            PanicState::Fading => {
+                for active in &self.active_cues {
+                    let _ = self.playback.stop(active.handle);
+                }
+                self.active_cues.clear();
+                self.panic_state = PanicState::Normal;
+            }
         }
     }
 
