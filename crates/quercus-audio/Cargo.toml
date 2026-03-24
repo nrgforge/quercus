@@ -1,0 +1,9 @@
+[package]
+name = "quercus-audio"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+quercus-model = { path = "../quercus-model" }
+quercus-engine = { path = "../quercus-engine" }
+kira = "0.12"
