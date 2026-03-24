@@ -1,6 +1,9 @@
 [workspace]
 members = [
     "crates/quercus-model",
-    "crates/quercus-engine", "crates/quercus-show", "crates/quercus-audio",
+    "crates/quercus-engine",
+    "crates/quercus-show",
+    "crates/quercus-audio",
+    "src-tauri",
 ]
 resolver = "2"
