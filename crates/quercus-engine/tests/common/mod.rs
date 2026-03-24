@@ -29,23 +29,17 @@ struct HandleState {
     position: f64,
 }
 
-/// A test double for AudioPlayback that records all operations
-/// and allows tests to control per-handle state for tick polling.
-pub struct RecordingPlayback {
-    pub ops: Rc<RefCell<Vec<AudioOp>>>,
-    next_handle: RefCell<u64>,
-    handles: RefCell<HashMap<u64, HandleState>>,
+/// Shared handle state — allows tests to control audio state
+/// after the RecordingPlayback has been moved into the engine.
+type HandleMap = Rc<RefCell<HashMap<u64, HandleState>>>;
+
+/// Controller for simulating audio events from tests.
+/// Holds a reference to the same handle map used by RecordingPlayback.
+pub struct PlaybackController {
+    handles: HandleMap,
 }
 
-impl RecordingPlayback {
-    pub fn new(ops: Rc<RefCell<Vec<AudioOp>>>) -> Self {
-        Self {
-            ops,
-            next_handle: RefCell::new(1),
-            handles: RefCell::new(HashMap::new()),
-        }
-    }
-
+impl PlaybackController {
     /// Mark a handle as stopped (simulates audio finishing).
     pub fn finish(&self, handle: PlaybackHandle) {
         if let Some(hs) = self.handles.borrow_mut().get_mut(&handle.0) {
@@ -59,6 +53,27 @@ impl RecordingPlayback {
         if let Some(hs) = self.handles.borrow_mut().get_mut(&handle.0) {
             hs.position = position;
         }
+    }
+}
+
+/// A test double for AudioPlayback that records all operations
+/// and allows tests to control per-handle state for tick polling.
+pub struct RecordingPlayback {
+    pub ops: Rc<RefCell<Vec<AudioOp>>>,
+    next_handle: RefCell<u64>,
+    handles: HandleMap,
+}
+
+impl RecordingPlayback {
+    pub fn new(ops: Rc<RefCell<Vec<AudioOp>>>) -> (Self, PlaybackController) {
+        let handles: HandleMap = Rc::new(RefCell::new(HashMap::new()));
+        let playback = Self {
+            ops,
+            next_handle: RefCell::new(1),
+            handles: Rc::clone(&handles),
+        };
+        let controller = PlaybackController { handles };
+        (playback, controller)
     }
 }
 
