@@ -63,6 +63,21 @@ pub enum CueAction {
     },
 }
 
+/// A reference to an audio file within the show (domain model: Sound).
+/// The path is relative to the show file root (e.g., "sounds/thunder.wav").
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Sound(String);
+
+impl Sound {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self(path.into())
+    }
+
+    pub fn path(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Non-destructive start and end points within a sound (domain model: Trim).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Trim {
@@ -89,6 +104,8 @@ pub struct Cue {
     pub id: CueId,
     pub then: Then,
     pub action: CueAction,
+    /// The audio file this cue plays (None for placeholders, fades, groups).
+    pub sound: Option<Sound>,
     /// Wait time in seconds before the cue's action begins, counted from trigger.
     pub delay: f64,
     /// Non-destructive start/end points within the sound.
@@ -103,6 +120,7 @@ impl Cue {
             id,
             then,
             action: CueAction::PlaySound,
+            sound: None,
             delay: 0.0,
             trim: None,
             loop_count: LoopCount::Once,
@@ -116,6 +134,7 @@ impl Cue {
             id,
             then,
             action: CueAction::Placeholder,
+            sound: None,
             delay: 0.0,
             trim: None,
             loop_count: LoopCount::Once,
@@ -128,6 +147,7 @@ impl Cue {
             id,
             then,
             action: CueAction::Fade { target, target_volume, duration, curve },
+            sound: None,
             delay: 0.0,
             trim: None,
             loop_count: LoopCount::Once,
@@ -140,6 +160,7 @@ impl Cue {
             id,
             then,
             action: CueAction::Group { mode, children },
+            sound: None,
             delay: 0.0,
             trim: None,
             loop_count: LoopCount::Once,
@@ -167,6 +188,12 @@ impl Cue {
         }
     }
 
+    /// Set the sound file reference.
+    pub fn with_sound(mut self, sound: Sound) -> Self {
+        self.sound = Some(sound);
+        self
+    }
+
     /// Create a cue with a delay before its action begins.
     pub fn with_delay(mut self, delay: f64) -> Self {
         self.delay = delay;
@@ -187,7 +214,7 @@ impl Cue {
 }
 
 /// An ordered sequence of cues (domain model: Cue List).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CueList {
     cues: Vec<Cue>,
 }
