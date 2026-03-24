@@ -21,6 +21,7 @@ pub trait AudioPlayback {
     fn fade(&self, handle: PlaybackHandle, target_volume: f64, duration: f64, curve: Curve) -> Result<(), String>;
     fn fade_out(&self, handle: PlaybackHandle, duration: f64) -> Result<(), String>;
     fn stop(&self, handle: PlaybackHandle) -> Result<(), String>;
+    fn exit_loop(&self, handle: PlaybackHandle) -> Result<(), String>;
     // Queries (polled on tick)
     fn state(&self, handle: PlaybackHandle) -> PlaybackState;
     fn position(&self, handle: PlaybackHandle) -> f64;
@@ -473,6 +474,13 @@ impl CueEngine {
                 }
                 self.panic_state = PanicState::Normal;
             }
+        }
+    }
+
+    /// Exit loop on an active cue — finishes current iteration, then completes.
+    pub fn exit_loop(&mut self, cue_id: &CueId) {
+        if let Some(active) = self.active_cues.iter().find(|a| &a.id == cue_id) {
+            let _ = self.playback.exit_loop(active.handle);
         }
     }
 

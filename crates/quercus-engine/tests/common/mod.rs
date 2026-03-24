@@ -12,6 +12,7 @@ pub enum AudioOp {
     FadeOut(PlaybackHandle, f64),
     Stop(PlaybackHandle),
     Fade(PlaybackHandle, f64, f64, Curve),
+    ExitLoop(PlaybackHandle),
 }
 
 impl fmt::Display for AudioOp {
@@ -23,6 +24,7 @@ impl fmt::Display for AudioOp {
             AudioOp::Fade(h, vol, dur, curve) => {
                 write!(f, "Fade({:?}, vol={}, {}s, {:?})", h, vol, dur, curve)
             }
+            AudioOp::ExitLoop(h) => write!(f, "ExitLoop({:?})", h),
         }
     }
 }
@@ -114,6 +116,11 @@ impl AudioPlayback for RecordingPlayback {
         if let Some(hs) = self.handles.borrow_mut().get_mut(&handle.0) {
             hs.state = PlaybackState::Stopped;
         }
+        Ok(())
+    }
+
+    fn exit_loop(&self, handle: PlaybackHandle) -> Result<(), String> {
+        self.ops.borrow_mut().push(AudioOp::ExitLoop(handle));
         Ok(())
     }
 

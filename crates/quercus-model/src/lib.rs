@@ -63,6 +63,26 @@ pub enum CueAction {
     },
 }
 
+/// Non-destructive start and end points within a sound (domain model: Trim).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trim {
+    /// Start point in seconds.
+    pub start: f64,
+    /// End point in seconds.
+    pub end: f64,
+}
+
+/// How many times to repeat the trimmed region.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum LoopCount {
+    /// Play once (no looping).
+    Once,
+    /// Repeat a specific number of times.
+    Times(u32),
+    /// Loop indefinitely until Exit Loop or Stop.
+    Infinite,
+}
+
 /// A single action in a show (domain model: Cue).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cue {
@@ -71,6 +91,10 @@ pub struct Cue {
     pub action: CueAction,
     /// Wait time in seconds before the cue's action begins, counted from trigger.
     pub delay: f64,
+    /// Non-destructive start/end points within the sound.
+    pub trim: Option<Trim>,
+    /// How many times to repeat the trimmed region.
+    pub loop_count: LoopCount,
 }
 
 impl Cue {
@@ -80,6 +104,8 @@ impl Cue {
             then,
             action: CueAction::PlaySound,
             delay: 0.0,
+            trim: None,
+            loop_count: LoopCount::Once,
         }
     }
 
@@ -91,6 +117,8 @@ impl Cue {
             then,
             action: CueAction::Placeholder,
             delay: 0.0,
+            trim: None,
+            loop_count: LoopCount::Once,
         }
     }
 
@@ -101,6 +129,8 @@ impl Cue {
             then,
             action: CueAction::Fade { target, target_volume, duration, curve },
             delay: 0.0,
+            trim: None,
+            loop_count: LoopCount::Once,
         }
     }
 
@@ -111,6 +141,8 @@ impl Cue {
             then,
             action: CueAction::Group { mode, children },
             delay: 0.0,
+            trim: None,
+            loop_count: LoopCount::Once,
         }
     }
 
@@ -138,6 +170,18 @@ impl Cue {
     /// Create a cue with a delay before its action begins.
     pub fn with_delay(mut self, delay: f64) -> Self {
         self.delay = delay;
+        self
+    }
+
+    /// Set trim points (start and end in seconds).
+    pub fn with_trim(mut self, start: f64, end: f64) -> Self {
+        self.trim = Some(Trim { start, end });
+        self
+    }
+
+    /// Set the loop count.
+    pub fn with_loop(mut self, count: LoopCount) -> Self {
+        self.loop_count = count;
         self
     }
 }
