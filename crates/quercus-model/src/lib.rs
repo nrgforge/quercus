@@ -33,6 +33,15 @@ pub enum Curve {
     Linear,
 }
 
+/// Playback mode for a cue group (ADR-005).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum GroupMode {
+    /// GO advances through children one at a time.
+    InOrder,
+    /// All children fire simultaneously on a single GO.
+    AllAtOnce,
+}
+
 /// What a cue does when it fires (domain model: Cue Action).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CueAction {
@@ -47,10 +56,15 @@ pub enum CueAction {
         duration: f64,
         curve: Curve,
     },
+    /// A group of child cues with a playback mode (ADR-005).
+    Group {
+        mode: GroupMode,
+        children: Vec<Cue>,
+    },
 }
 
 /// A single action in a show (domain model: Cue).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cue {
     pub id: CueId,
     pub then: Then,
@@ -90,9 +104,35 @@ impl Cue {
         }
     }
 
+    /// Create a cue group containing child cues (ADR-005).
+    pub fn group(id: CueId, then: Then, mode: GroupMode, children: Vec<Cue>) -> Self {
+        Self {
+            id,
+            then,
+            action: CueAction::Group { mode, children },
+            delay: 0.0,
+        }
+    }
+
     /// Whether this cue is a placeholder (convenience for engine logic).
     pub fn is_placeholder(&self) -> bool {
         matches!(self.action, CueAction::Placeholder)
+    }
+
+    /// Get the children if this cue is a group.
+    pub fn children(&self) -> Option<&[Cue]> {
+        match &self.action {
+            CueAction::Group { children, .. } => Some(children),
+            _ => None,
+        }
+    }
+
+    /// Get the group mode if this cue is a group.
+    pub fn group_mode(&self) -> Option<&GroupMode> {
+        match &self.action {
+            CueAction::Group { mode, .. } => Some(mode),
+            _ => None,
+        }
     }
 
     /// Create a cue with a delay before its action begins.

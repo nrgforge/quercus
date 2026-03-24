@@ -1,4 +1,4 @@
-use quercus_model::{Cue, CueAction, CueId, CueList, Curve, Then};
+use quercus_model::{Cue, CueAction, CueId, CueList, Curve, GroupMode, Then};
 
 /// Opaque handle to a playing sound, returned by AudioPlayback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,16 +44,23 @@ struct ActiveCue {
 #[derive(Debug, Clone)]
 enum PendingThen {
     /// Fire the next cue when the active cue at this handle finishes.
-    WhenEnds { handle: PlaybackHandle, next_index: usize },
+    WhenEnds { handle: PlaybackHandle, next_index: usize, scope_depth: usize },
     /// Fire the next cue after a duration (seconds) from trigger time.
-    After { remaining: f64, next_index: usize },
+    After { remaining: f64, next_index: usize, scope_depth: usize },
 }
 
-/// A cue whose audio is waiting for its delay to expire before playing.
+/// A cue whose action is waiting for its delay to expire.
 #[derive(Debug, Clone)]
 struct PendingDelay {
-    cue_index: usize,
+    cue: Cue,
     remaining: f64,
+}
+
+/// An active "in order" group scope — scopes the playhead to the group's children (ADR-005).
+#[derive(Debug, Clone)]
+struct GroupScope {
+    children: Vec<Cue>,
+    playhead: usize,
 }
 
 /// The cueing state machine (domain model: Cue Engine).
@@ -72,8 +79,10 @@ pub struct CueEngine {
     pre_active_playhead: Option<usize>,
     /// Then actions waiting to resolve on a future tick.
     pending_thens: Vec<PendingThen>,
-    /// Cues waiting for their delay to expire before audio plays.
+    /// Cues waiting for their delay to expire before action executes.
     pending_delays: Vec<PendingDelay>,
+    /// Stack of active "in order" group scopes. Innermost scope is last.
+    group_stack: Vec<GroupScope>,
 }
 
 impl CueEngine {
@@ -89,6 +98,7 @@ impl CueEngine {
             pre_active_playhead: None,
             pending_thens: Vec::new(),
             pending_delays: Vec::new(),
+            group_stack: Vec::new(),
         }
     }
 
@@ -98,8 +108,13 @@ impl CueEngine {
     }
 
     /// The on-deck cue — the next cue that will fire when GO is pressed.
+    /// Scope-aware: returns the next child if inside an "in order" group.
     pub fn on_deck(&self) -> Option<&Cue> {
-        self.cue_list.get(self.playhead)
+        if let Some(scope) = self.group_stack.last() {
+            scope.children.get(scope.playhead)
+        } else {
+            self.cue_list.get(self.playhead)
+        }
     }
 
     /// Current panic state.
@@ -109,7 +124,7 @@ impl CueEngine {
 
     /// Fire the on-deck cue and advance the playhead (invariant #1).
     /// GO is unconditional — works regardless of lock state or view (invariants #1, #5).
-    /// If the fired cue has Then::PlayNext, the next cue fires immediately (same call).
+    /// Scope-aware: operates within the innermost "in order" group if present.
     pub fn go(&mut self) {
         self.fire_at_playhead();
     }
@@ -122,38 +137,38 @@ impl CueEngine {
             self.playback.state(active.handle) != PlaybackState::Stopped
         });
 
-        // Resolve pending delays — play audio when delay expires
-        let mut delayed_ready: Vec<usize> = Vec::new();
+        // Resolve pending delays
+        let mut delayed_ready: Vec<Cue> = Vec::new();
         self.pending_delays.retain_mut(|pd| {
             pd.remaining -= elapsed;
             if pd.remaining <= 0.0 {
-                delayed_ready.push(pd.cue_index);
+                delayed_ready.push(pd.cue.clone());
                 false
             } else {
                 true
             }
         });
-        for index in delayed_ready {
-            self.play_cue_audio(index);
+        for cue in delayed_ready {
+            self.play_audio(&cue);
         }
 
         // Resolve pending Then actions
-        let mut to_fire: Vec<usize> = Vec::new();
+        let mut to_fire: Vec<(usize, usize)> = Vec::new(); // (index, scope_depth)
 
         self.pending_thens.retain_mut(|pending| {
             match pending {
-                PendingThen::WhenEnds { handle, next_index } => {
+                PendingThen::WhenEnds { handle, next_index, scope_depth } => {
                     if self.playback.state(*handle) == PlaybackState::Stopped {
-                        to_fire.push(*next_index);
+                        to_fire.push((*next_index, *scope_depth));
                         false
                     } else {
                         true
                     }
                 }
-                PendingThen::After { remaining, next_index } => {
+                PendingThen::After { remaining, next_index, scope_depth } => {
                     *remaining -= elapsed;
                     if *remaining <= 0.0 {
-                        to_fire.push(*next_index);
+                        to_fire.push((*next_index, *scope_depth));
                         false
                     } else {
                         true
@@ -163,99 +178,186 @@ impl CueEngine {
         });
 
         // Fire any cues that resolved this tick
-        for index in to_fire {
-            self.fire_cue_at(index);
+        for (index, scope_depth) in to_fire {
+            self.fire_at_index_in_scope(index, scope_depth);
         }
     }
 
-    /// Fire the cue at the current playhead and advance it.
-    /// Handles Then::PlayNext by chaining immediately.
+    // ── Scope helpers ──
+
+    /// Get the cue list for the current scope (innermost group or top-level).
+    fn current_scope_cues(&self) -> &[Cue] {
+        if let Some(scope) = self.group_stack.last() {
+            &scope.children
+        } else {
+            self.cue_list.cues()
+        }
+    }
+
+    /// Get the playhead for the current scope.
+    fn current_scope_playhead(&self) -> usize {
+        if let Some(scope) = self.group_stack.last() {
+            scope.playhead
+        } else {
+            self.playhead
+        }
+    }
+
+    /// Set the playhead for the current scope.
+    fn set_current_playhead(&mut self, pos: usize) {
+        if let Some(scope) = self.group_stack.last_mut() {
+            scope.playhead = pos;
+        } else {
+            self.playhead = pos;
+        }
+    }
+
+    /// Current scope depth (0 = top-level, 1+ = inside group(s)).
+    fn scope_depth(&self) -> usize {
+        self.group_stack.len()
+    }
+
+    // ── Firing logic ──
+
+    /// Fire the on-deck cue in the current scope and advance the playhead.
     fn fire_at_playhead(&mut self) {
-        if self.playhead >= self.cue_list.len() {
+        let cues_len = self.current_scope_cues().len();
+        let ph = self.current_scope_playhead();
+        if ph >= cues_len {
+            // If we're inside a group and the scope is exhausted, pop it
+            if !self.group_stack.is_empty() {
+                self.group_stack.pop();
+                // Playhead in the parent scope was already advanced past the group cue
+            }
             return;
         }
-        let index = self.playhead;
-        self.playhead += 1;
-        self.fire_cue_at(index);
+        let cue = self.current_scope_cues()[ph].clone();
+        self.set_current_playhead(ph + 1);
+        self.fire_cue(cue, ph);
     }
 
-    /// Fire a specific cue by index (used by GO, Then chains, and tick resolution).
-    /// Handles delay: if the cue has a delay, action is deferred but Then evaluates immediately.
-    fn fire_cue_at(&mut self, index: usize) {
-        let cue = match self.cue_list.get(index) {
-            Some(c) => c,
-            None => return,
+    /// Fire a specific cue at a given index within a specific scope depth.
+    /// Used by tick() to resolve pending Then actions that may target different scopes.
+    fn fire_at_index_in_scope(&mut self, index: usize, scope_depth: usize) {
+        let cue = if scope_depth == 0 {
+            self.cue_list.get(index).cloned()
+        } else if scope_depth <= self.group_stack.len() {
+            self.group_stack.get(scope_depth - 1)
+                .and_then(|s| s.children.get(index).cloned())
+        } else {
+            None
         };
+        if let Some(cue) = cue {
+            self.fire_cue(cue, index);
+        }
+    }
 
+    /// Core cue firing logic — executes the cue's action and evaluates Then.
+    /// Works at any scope level. The cue is already cloned (owned).
+    fn fire_cue(&mut self, cue: Cue, index_in_scope: usize) {
         // Snapshot playhead before first active cue (for panic reset)
-        if self.active_cues.is_empty() && !cue.is_placeholder() {
-            self.pre_active_playhead = Some(index);
+        if self.active_cues.is_empty()
+            && self.group_stack.is_empty()
+            && matches!(cue.action, CueAction::PlaySound)
+        {
+            self.pre_active_playhead = Some(index_in_scope);
         }
 
-        let then = cue.then.clone();
-        let action = cue.action.clone();
-        let delay = cue.delay;
+        let scope_depth = self.scope_depth();
 
-        // Execute the cue's action — immediately or after delay
-        let handle = match action {
+        // Execute the cue's action
+        let handle = match &cue.action {
             CueAction::Placeholder => None,
             CueAction::PlaySound => {
-                if delay > 0.0 {
+                if cue.delay > 0.0 {
                     self.pending_delays.push(PendingDelay {
-                        cue_index: index,
-                        remaining: delay,
+                        cue: cue.clone(),
+                        remaining: cue.delay,
                     });
                     None
                 } else {
-                    self.play_cue_audio(index)
+                    self.play_audio(&cue)
                 }
             }
-            CueAction::Fade { ref target, target_volume, duration, ref curve } => {
-                self.execute_fade(target, target_volume, duration, curve);
-                None // fade cues don't produce a handle
+            CueAction::Fade { target, target_volume, duration, curve } => {
+                self.execute_fade(target, *target_volume, *duration, curve);
+                None
+            }
+            CueAction::Group { mode, children } => {
+                match mode {
+                    GroupMode::AllAtOnce => {
+                        // Fire all children immediately
+                        for child in children.clone() {
+                            self.fire_cue(child, 0);
+                        }
+                    }
+                    GroupMode::InOrder => {
+                        // Push scope and fire first child
+                        let children = children.clone();
+                        if let Some(first) = children.first().cloned() {
+                            self.group_stack.push(GroupScope {
+                                children,
+                                playhead: 1, // will fire child 0, next GO fires child 1
+                            });
+                            self.fire_cue(first, 0);
+                        }
+                        return; // Group's Then deferred until group scope completes
+                    }
+                }
+                None
             }
         };
 
-        // Evaluate Then behavior
-        let next_index = index + 1;
-        if next_index >= self.cue_list.len() {
-            return; // no next cue to chain to
+        // Evaluate Then behavior within the current scope
+        let scope_cues_len = self.current_scope_cues().len();
+        let next_index = index_in_scope + 1;
+
+        if next_index >= scope_cues_len {
+            // End of current scope
+            if !self.group_stack.is_empty() {
+                // End of a group — pop scope, parent playhead already advanced
+                self.group_stack.pop();
+            }
+            return;
         }
 
-        match then {
+        match &cue.then {
             Then::WaitForGo => {
-                self.playhead = next_index;
+                self.set_current_playhead(next_index);
             }
             Then::PlayNext => {
-                self.playhead = next_index + 1;
-                self.fire_cue_at(next_index);
+                self.set_current_playhead(next_index + 1);
+                let next_cue = self.current_scope_cues()[next_index].clone();
+                self.fire_cue(next_cue, next_index);
             }
             Then::PlayNextWhenEnds => {
-                self.playhead = next_index;
+                self.set_current_playhead(next_index);
                 if let Some(h) = handle {
                     self.pending_thens.push(PendingThen::WhenEnds {
                         handle: h,
                         next_index,
+                        scope_depth,
                     });
                 } else {
-                    // Placeholder, fade, or delayed cue — completes immediately for chaining
-                    self.playhead = next_index + 1;
-                    self.fire_cue_at(next_index);
+                    // Placeholder, fade, group, or delayed cue — completes immediately
+                    self.set_current_playhead(next_index + 1);
+                    let next_cue = self.current_scope_cues()[next_index].clone();
+                    self.fire_cue(next_cue, next_index);
                 }
             }
             Then::PlayNextAfter(duration) => {
-                self.playhead = next_index;
+                self.set_current_playhead(next_index);
                 self.pending_thens.push(PendingThen::After {
-                    remaining: duration,
+                    remaining: *duration,
                     next_index,
+                    scope_depth,
                 });
             }
         }
     }
 
-    /// Actually play a cue's audio (called immediately or after delay expires).
-    fn play_cue_audio(&mut self, index: usize) -> Option<PlaybackHandle> {
-        let cue = self.cue_list.get(index)?;
+    /// Play a cue's audio and track it as active.
+    fn play_audio(&mut self, cue: &Cue) -> Option<PlaybackHandle> {
         if cue.is_placeholder() {
             return None;
         }
@@ -294,6 +396,7 @@ impl CueEngine {
                 self.active_cues.clear();
                 self.pending_thens.clear();
                 self.pending_delays.clear();
+                self.group_stack.clear();
                 // Reset playhead to where it was before the active sequence
                 if let Some(pos) = self.pre_active_playhead.take() {
                     self.playhead = pos;
@@ -305,8 +408,10 @@ impl CueEngine {
 
     /// Advance the playhead without firing the on-deck cue.
     pub fn skip(&mut self) {
-        if self.playhead < self.cue_list.len() {
-            self.playhead += 1;
+        let cues_len = self.current_scope_cues().len();
+        let ph = self.current_scope_playhead();
+        if ph < cues_len {
+            self.set_current_playhead(ph + 1);
         }
     }
 
