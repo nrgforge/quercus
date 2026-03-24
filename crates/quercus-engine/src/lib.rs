@@ -1,4 +1,4 @@
-use quercus_model::{Cue, CueList, Then};
+use quercus_model::{Cue, CueAction, CueId, CueList, Curve, Then};
 
 /// Opaque handle to a playing sound, returned by AudioPlayback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,11 +13,12 @@ pub enum PlaybackState {
 }
 
 /// Trait abstracting audio operations (system design: Cue Engine → Audio Playback).
-/// Commands: play, fade_out, stop. Queries: state, position.
+/// Commands: play, fade, fade_out, stop. Queries: state, position.
 /// The real implementation wraps kira; queries are lock-free atomic reads.
 pub trait AudioPlayback {
     // Commands
     fn play(&self, cue: &Cue) -> Result<PlaybackHandle, String>;
+    fn fade(&self, handle: PlaybackHandle, target_volume: f64, duration: f64, curve: Curve) -> Result<(), String>;
     fn fade_out(&self, handle: PlaybackHandle, duration: f64) -> Result<(), String>;
     fn stop(&self, handle: PlaybackHandle) -> Result<(), String>;
     // Queries (polled on tick)
@@ -32,9 +33,10 @@ pub enum PanicState {
     Fading,
 }
 
-/// An active cue — currently playing, tracked for panic and Then resolution.
+/// An active cue — currently playing, tracked for panic, fade targeting, and Then resolution.
 #[derive(Debug, Clone)]
 struct ActiveCue {
+    id: CueId,
     handle: PlaybackHandle,
 }
 
@@ -178,7 +180,7 @@ impl CueEngine {
     }
 
     /// Fire a specific cue by index (used by GO, Then chains, and tick resolution).
-    /// Handles delay: if the cue has a delay, audio is deferred but Then evaluates immediately.
+    /// Handles delay: if the cue has a delay, action is deferred but Then evaluates immediately.
     fn fire_cue_at(&mut self, index: usize) {
         let cue = match self.cue_list.get(index) {
             Some(c) => c,
@@ -191,21 +193,27 @@ impl CueEngine {
         }
 
         let then = cue.then.clone();
-        let is_placeholder = cue.is_placeholder();
+        let action = cue.action.clone();
         let delay = cue.delay;
 
-        // Play audio — immediately or after delay
-        let handle = if is_placeholder {
-            None // Placeholder cues fire silently (invariant #9)
-        } else if delay > 0.0 {
-            // Defer audio until delay expires
-            self.pending_delays.push(PendingDelay {
-                cue_index: index,
-                remaining: delay,
-            });
-            None // no handle yet — audio hasn't started
-        } else {
-            self.play_cue_audio(index)
+        // Execute the cue's action — immediately or after delay
+        let handle = match action {
+            CueAction::Placeholder => None,
+            CueAction::PlaySound => {
+                if delay > 0.0 {
+                    self.pending_delays.push(PendingDelay {
+                        cue_index: index,
+                        remaining: delay,
+                    });
+                    None
+                } else {
+                    self.play_cue_audio(index)
+                }
+            }
+            CueAction::Fade { ref target, target_volume, duration, ref curve } => {
+                self.execute_fade(target, target_volume, duration, curve);
+                None // fade cues don't produce a handle
+            }
         };
 
         // Evaluate Then behavior
@@ -230,7 +238,7 @@ impl CueEngine {
                         next_index,
                     });
                 } else {
-                    // Placeholder or delayed cue — completes immediately for chaining (invariant #9)
+                    // Placeholder, fade, or delayed cue — completes immediately for chaining
                     self.playhead = next_index + 1;
                     self.fire_cue_at(next_index);
                 }
@@ -251,10 +259,18 @@ impl CueEngine {
         if cue.is_placeholder() {
             return None;
         }
+        let id = cue.id.clone();
         self.playback.play(cue).ok().map(|h| {
-            self.active_cues.push(ActiveCue { handle: h });
+            self.active_cues.push(ActiveCue { id, handle: h });
             h
         })
+    }
+
+    /// Execute a fade targeting an active cue by CueId.
+    fn execute_fade(&mut self, target: &CueId, target_volume: f64, duration: f64, curve: &Curve) {
+        if let Some(active) = self.active_cues.iter().find(|a| &a.id == target) {
+            let _ = self.playback.fade(active.handle, target_volume, duration, curve.clone());
+        }
     }
 
     /// Panic — fade or hard-stop all active cues (invariant #2).

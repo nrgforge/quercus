@@ -1,5 +1,5 @@
 use quercus_engine::{AudioPlayback, PlaybackHandle, PlaybackState};
-use quercus_model::Cue;
+use quercus_model::{Cue, Curve};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
@@ -11,6 +11,7 @@ pub enum AudioOp {
     Play(String),
     FadeOut(PlaybackHandle, f64),
     Stop(PlaybackHandle),
+    Fade(PlaybackHandle, f64, f64, Curve),
 }
 
 impl fmt::Display for AudioOp {
@@ -19,6 +20,9 @@ impl fmt::Display for AudioOp {
             AudioOp::Play(id) => write!(f, "Play({})", id),
             AudioOp::FadeOut(h, dur) => write!(f, "FadeOut({:?}, {}s)", h, dur),
             AudioOp::Stop(h) => write!(f, "Stop({:?})", h),
+            AudioOp::Fade(h, vol, dur, curve) => {
+                write!(f, "Fade({:?}, vol={}, {}s, {:?})", h, vol, dur, curve)
+            }
         }
     }
 }
@@ -89,6 +93,13 @@ impl AudioPlayback for RecordingPlayback {
             position: 0.0,
         });
         Ok(PlaybackHandle(handle))
+    }
+
+    fn fade(&self, handle: PlaybackHandle, target_volume: f64, duration: f64, curve: Curve) -> Result<(), String> {
+        self.ops
+            .borrow_mut()
+            .push(AudioOp::Fade(handle, target_volume, duration, curve));
+        Ok(())
     }
 
     fn fade_out(&self, handle: PlaybackHandle, duration: f64) -> Result<(), String> {
