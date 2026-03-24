@@ -3,8 +3,7 @@ mod common;
 use common::{AudioOp, RecordingPlayback};
 use quercus_engine::{CueEngine, PlaybackHandle};
 use quercus_model::{Cue, CueId, CueList, GroupMode, LoopCount, Then};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Scenario: Trim sets start and end points
 /// Given a cue referencing a 60-second sound with trim set to start at 10s, end at 25s
@@ -16,8 +15,8 @@ use std::rc::Rc;
 /// This test verifies the cue's trim data reaches the playback layer intact.
 #[test]
 fn trim_sets_start_and_end_points() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue = Cue::new(CueId::new("A"), Then::WaitForGo)
         .with_trim(10.0, 25.0);
@@ -31,7 +30,7 @@ fn trim_sets_start_and_end_points() {
 
     // GO fires the cue — trim data flows through to play()
     engine.go();
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
 }
 
 /// Scenario: Loop repeats the trimmed region
@@ -44,8 +43,8 @@ fn trim_sets_start_and_end_points() {
 /// This test verifies the cue's loop count reaches the playback layer intact.
 #[test]
 fn loop_repeats_trimmed_region() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue = Cue::new(CueId::new("A"), Then::WaitForGo)
         .with_trim(10.0, 25.0)
@@ -61,7 +60,7 @@ fn loop_repeats_trimmed_region() {
 
     // GO fires the cue — trim + loop data flows through to play()
     engine.go();
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
 }
 
 /// Scenario: Exit Loop finishes the current iteration
@@ -70,8 +69,8 @@ fn loop_repeats_trimmed_region() {
 /// Then the current loop iteration plays to its end, then the cue completes (no abrupt cut)
 #[test]
 fn exit_loop_finishes_current_iteration() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue = Cue::new(CueId::new("A"), Then::WaitForGo)
         .with_trim(0.0, 10.0)
@@ -82,12 +81,12 @@ fn exit_loop_finishes_current_iteration() {
 
     // GO fires the infinitely looping cue
     engine.go();
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
 
     // Exit Loop — engine routes to the correct handle via CueId
     engine.exit_loop(&CueId::new("A"));
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::Play("A".into()),
             AudioOp::ExitLoop(PlaybackHandle(1)),
@@ -103,8 +102,8 @@ fn exit_loop_finishes_current_iteration() {
 ///      The group's Then does not fire until C1 is stopped or has Exit Loop applied.
 #[test]
 fn group_with_infinitely_looping_child_never_completes() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::group(
@@ -125,7 +124,7 @@ fn group_with_infinitely_looping_child_never_completes() {
     // GO fires group G — C1 and C2 fire simultaneously
     engine.go();
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::Play("C1".into()),
             AudioOp::Play("C2".into()),
@@ -137,12 +136,12 @@ fn group_with_infinitely_looping_child_never_completes() {
     engine.tick(0.033);
 
     // D should NOT have fired — C1 is still looping
-    assert_eq!(ops.borrow().len(), 2);
+    assert_eq!(ops.lock().unwrap().len(), 2);
 
     // More ticks pass — still no D
     engine.tick(1.0);
     engine.tick(1.0);
-    assert_eq!(ops.borrow().len(), 2);
+    assert_eq!(ops.lock().unwrap().len(), 2);
 
     // Stop C1 (simulates Exit Loop completing or explicit stop)
     ctl.finish(PlaybackHandle(1));
@@ -150,7 +149,7 @@ fn group_with_infinitely_looping_child_never_completes() {
 
     // NOW the group completes — Then::PlayNext fires D
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::Play("C1".into()),
             AudioOp::Play("C2".into()),

@@ -3,8 +3,7 @@ mod common;
 use common::{AudioOp, RecordingPlayback};
 use quercus_engine::{CueEngine, PlaybackHandle};
 use quercus_model::{Cue, CueId, CueList, Curve, Then};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Scenario: Fade smoothly transitions volume
 /// Given cue A is playing at full volume
@@ -12,8 +11,8 @@ use std::rc::Rc;
 /// Then cue A's volume transitions from full to zero over 3 seconds with a linear curve
 #[test]
 fn fade_smoothly_transitions_volume() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -30,11 +29,11 @@ fn fade_smoothly_transitions_volume() {
     let mut engine = CueEngine::new(cue_list, Box::new(playback));
 
     engine.go(); // fires A (play sound)
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
 
     engine.go(); // fires F (fade cue A to 0 over 3s)
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::Play("A".into()),
             AudioOp::Fade(PlaybackHandle(1), 0.0, 3.0, Curve::Linear),
@@ -48,8 +47,8 @@ fn fade_smoothly_transitions_volume() {
 /// Then cue A begins fading to zero over 4 seconds
 #[test]
 fn fade_as_a_cue_in_the_cue_list() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -71,7 +70,7 @@ fn fade_as_a_cue_in_the_cue_list() {
 
     // Fade command dispatched to audio playback targeting A's handle
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::Play("A".into()),
             AudioOp::Fade(PlaybackHandle(1), 0.0, 4.0, Curve::Linear),

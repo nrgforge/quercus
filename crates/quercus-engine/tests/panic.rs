@@ -3,14 +3,13 @@ mod common;
 use common::{AudioOp, RecordingPlayback};
 use quercus_engine::{CueEngine, PanicState, PlaybackHandle};
 use quercus_model::{Cue, CueId, CueList, Then};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Scenario: Panic fades all active cues
 #[test]
 fn panic_fades_all_active_cues() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -25,12 +24,12 @@ fn panic_fades_all_active_cues() {
     engine.go();
     engine.go();
 
-    ops.borrow_mut().clear();
+    ops.lock().unwrap().clear();
 
     engine.panic();
 
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::FadeOut(PlaybackHandle(1), 5.0),
             AudioOp::FadeOut(PlaybackHandle(2), 5.0),
@@ -43,8 +42,8 @@ fn panic_fades_all_active_cues() {
 /// Scenario: Second panic hard-stops during fade
 #[test]
 fn second_panic_hard_stops_during_fade() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -59,12 +58,12 @@ fn second_panic_hard_stops_during_fade() {
     engine.panic();
     assert_eq!(engine.panic_state(), PanicState::Fading);
 
-    ops.borrow_mut().clear();
+    ops.lock().unwrap().clear();
 
     engine.panic();
 
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::Stop(PlaybackHandle(1)),
             AudioOp::Stop(PlaybackHandle(2)),
@@ -78,8 +77,8 @@ fn second_panic_hard_stops_during_fade() {
 /// Scenario: Panic resets the playhead
 #[test]
 fn panic_resets_playhead() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -106,8 +105,8 @@ fn panic_resets_playhead() {
 /// Scenario: Panic works regardless of lock state (invariant #2)
 #[test]
 fn panic_works_when_locked() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -119,12 +118,12 @@ fn panic_works_when_locked() {
     engine.lock();
     assert!(engine.is_locked());
 
-    ops.borrow_mut().clear();
+    ops.lock().unwrap().clear();
 
     engine.panic();
 
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![AudioOp::FadeOut(PlaybackHandle(1), 3.0)]
     );
     assert_eq!(engine.panic_state(), PanicState::Fading);
@@ -133,8 +132,8 @@ fn panic_works_when_locked() {
 /// Scenario: Panic works regardless of view (invariant #2)
 #[test]
 fn panic_works_regardless_of_view() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -146,12 +145,12 @@ fn panic_works_regardless_of_view() {
     engine.go();
     engine.go();
 
-    ops.borrow_mut().clear();
+    ops.lock().unwrap().clear();
 
     engine.panic();
 
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::FadeOut(PlaybackHandle(1), 3.0),
             AudioOp::FadeOut(PlaybackHandle(2), 3.0),

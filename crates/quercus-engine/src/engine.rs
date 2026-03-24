@@ -1,12 +1,32 @@
+use serde::Serialize;
+
 use quercus_model::{Cue, CueAction, CueId, CueList, Curve, GroupMode, Then};
 
 use crate::playback::{AudioPlayback, PlaybackHandle, PlaybackState};
 
 /// Panic state — Normal or Fading (double-tap escalation).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum PanicState {
     Normal,
     Fading,
+}
+
+/// Snapshot of a single active cue, for IPC state streaming.
+#[derive(Debug, Clone, Serialize)]
+pub struct ActiveCueState {
+    pub id: String,
+    pub position: f64,
+    pub state: String,
+}
+
+/// Snapshot of the engine's full state, for IPC state streaming at ~30Hz.
+#[derive(Debug, Clone, Serialize)]
+pub struct EngineSnapshot {
+    pub on_deck: Option<String>,
+    pub active_cues: Vec<ActiveCueState>,
+    pub playhead: usize,
+    pub locked: bool,
+    pub panic_state: PanicState,
 }
 
 /// An active cue — currently playing, tracked for panic, fade targeting, and Then resolution.
@@ -59,7 +79,7 @@ pub struct CueEngine {
     cue_list: CueList,
     playhead: usize,
     locked: bool,
-    playback: Box<dyn AudioPlayback>,
+    playback: Box<dyn AudioPlayback + Send>,
     active_cues: Vec<ActiveCue>,
     panic_state: PanicState,
     panic_fade_duration: f64,
@@ -77,7 +97,7 @@ pub struct CueEngine {
 }
 
 impl CueEngine {
-    pub fn new(cue_list: CueList, playback: Box<dyn AudioPlayback>) -> Self {
+    pub fn new(cue_list: CueList, playback: Box<dyn AudioPlayback + Send>) -> Self {
         Self {
             cue_list,
             playhead: 0,
@@ -481,6 +501,25 @@ impl CueEngine {
     /// Whether the cue list is locked.
     pub fn is_locked(&self) -> bool {
         self.locked
+    }
+
+    /// Produce a serializable snapshot of the engine's current state.
+    /// Called by the IPC bridge at ~30Hz for state streaming.
+    pub fn snapshot(&self) -> EngineSnapshot {
+        EngineSnapshot {
+            on_deck: self.on_deck().map(|c| c.id.as_str().to_owned()),
+            active_cues: self.active_cues.iter().map(|a| ActiveCueState {
+                id: a.id.as_str().to_owned(),
+                position: self.playback.position(a.handle),
+                state: match self.playback.state(a.handle) {
+                    PlaybackState::Playing => "playing".into(),
+                    PlaybackState::Stopped => "stopped".into(),
+                },
+            }).collect(),
+            playhead: self.playhead,
+            locked: self.locked,
+            panic_state: self.panic_state,
+        }
     }
 
     /// Remove a cue by index. Fails if the cue list is locked (invariant #5).

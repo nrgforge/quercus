@@ -3,8 +3,7 @@ mod common;
 use common::{AudioOp, RecordingPlayback};
 use quercus_engine::CueEngine;
 use quercus_model::{Cue, CueId, CueList, Then};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Scenario: Delay holds before a cue starts
 /// Given cue A has a delay of 2 seconds
@@ -12,8 +11,8 @@ use std::rc::Rc;
 /// Then cue A waits 2 seconds before its sound begins playing
 #[test]
 fn delay_holds_before_cue_starts() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo).with_delay(2.0),
@@ -25,17 +24,17 @@ fn delay_holds_before_cue_starts() {
     engine.go(); // triggers A, but audio deferred by 2s delay
 
     // No audio yet — delay hasn't expired
-    assert!(ops.borrow().is_empty());
+    assert!(ops.lock().unwrap().is_empty());
     // Playhead advanced past A (cue is triggered, just audio is deferred)
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("B")));
 
     // Tick 1s — not yet
     engine.tick(1.0);
-    assert!(ops.borrow().is_empty());
+    assert!(ops.lock().unwrap().is_empty());
 
     // Tick another 1s — 2s total, delay expires, A plays
     engine.tick(1.0);
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
 }
 
 /// Scenario: Delay combined with Then chain
@@ -45,8 +44,8 @@ fn delay_holds_before_cue_starts() {
 ///      but cue B's sound begins 1.5 seconds after being triggered
 #[test]
 fn delay_combined_with_then_chain() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::PlayNext),
@@ -59,18 +58,18 @@ fn delay_combined_with_then_chain() {
     engine.go(); // fires A immediately, PlayNext triggers B (but B has 1.5s delay)
 
     // A plays immediately, B is deferred
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
     // Playhead on C (both A and B are triggered, B just hasn't played yet)
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("C")));
 
     // Tick 1s — B's delay not expired
     engine.tick(1.0);
-    assert_eq!(ops.borrow().len(), 1);
+    assert_eq!(ops.lock().unwrap().len(), 1);
 
     // Tick 0.5s — B's delay expires, B plays
     engine.tick(0.5);
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![AudioOp::Play("A".into()), AudioOp::Play("B".into())]
     );
 }

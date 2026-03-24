@@ -3,8 +3,7 @@ mod common;
 use common::{AudioOp, RecordingPlayback};
 use quercus_engine::{CueEngine, PlaybackHandle};
 use quercus_model::{Cue, CueId, CueList, Then};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Scenario: Then wait for GO holds the playhead
 /// Given cue A has Then set to "wait for GO"
@@ -12,8 +11,8 @@ use std::rc::Rc;
 /// Then the playhead remains on the next cue and no cue fires until GO
 #[test]
 fn then_wait_for_go_holds_playhead() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -24,12 +23,12 @@ fn then_wait_for_go_holds_playhead() {
 
     engine.go(); // fires A, playhead moves to B
 
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("B")));
 
     // Even after tick, B does not auto-fire (WaitForGo = no pending then)
     engine.tick(0.033);
-    assert_eq!(ops.borrow().len(), 1);
+    assert_eq!(ops.lock().unwrap().len(), 1);
 }
 
 /// Scenario: Then play next fires immediately
@@ -38,8 +37,8 @@ fn then_wait_for_go_holds_playhead() {
 /// Then cue B fires immediately after cue A starts
 #[test]
 fn then_play_next_fires_immediately() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::PlayNext),
@@ -52,7 +51,7 @@ fn then_play_next_fires_immediately() {
     engine.go(); // fires A, PlayNext chains B immediately
 
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![AudioOp::Play("A".into()), AudioOp::Play("B".into())]
     );
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("C")));
@@ -64,8 +63,8 @@ fn then_play_next_fires_immediately() {
 /// Then cue B fires immediately upon cue A's completion
 #[test]
 fn then_play_next_when_ends() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::PlayNextWhenEnds),
@@ -76,12 +75,12 @@ fn then_play_next_when_ends() {
 
     engine.go(); // fires A, registers pending WhenEnds
 
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("B")));
 
     // Tick while A still playing — nothing happens
     engine.tick(0.033);
-    assert_eq!(ops.borrow().len(), 1);
+    assert_eq!(ops.lock().unwrap().len(), 1);
 
     // Simulate A finishing
     ctl.finish(PlaybackHandle(1));
@@ -89,7 +88,7 @@ fn then_play_next_when_ends() {
     // Tick — engine detects completion, fires B
     engine.tick(0.033);
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![AudioOp::Play("A".into()), AudioOp::Play("B".into())]
     );
 }
@@ -100,8 +99,8 @@ fn then_play_next_when_ends() {
 /// Then cue B fires 3 seconds later
 #[test]
 fn then_play_next_after_duration() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::PlayNextAfter(3.0)),
@@ -112,17 +111,17 @@ fn then_play_next_after_duration() {
 
     engine.go(); // fires A, starts 3s timer
 
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
 
     engine.tick(1.0); // 1s elapsed
-    assert_eq!(ops.borrow().len(), 1);
+    assert_eq!(ops.lock().unwrap().len(), 1);
 
     engine.tick(1.0); // 2s elapsed
-    assert_eq!(ops.borrow().len(), 1);
+    assert_eq!(ops.lock().unwrap().len(), 1);
 
     engine.tick(1.0); // 3s elapsed — timer expires, B fires
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![AudioOp::Play("A".into()), AudioOp::Play("B".into())]
     );
 }
@@ -133,8 +132,8 @@ fn then_play_next_after_duration() {
 /// Then A and B fire simultaneously, C fires 2 seconds later, playhead stops
 #[test]
 fn then_chains_are_deterministic() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::PlayNext),
@@ -148,18 +147,18 @@ fn then_chains_are_deterministic() {
     // GO fires A, PlayNext chains B immediately
     engine.go();
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![AudioOp::Play("A".into()), AudioOp::Play("B".into())]
     );
 
     // B has PlayNextAfter(2.0) — tick 1s, not yet
     engine.tick(1.0);
-    assert_eq!(ops.borrow().len(), 2);
+    assert_eq!(ops.lock().unwrap().len(), 2);
 
     // Tick another 1s — 2s total, C fires
     engine.tick(1.0);
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![
             AudioOp::Play("A".into()),
             AudioOp::Play("B".into()),
@@ -170,7 +169,7 @@ fn then_chains_are_deterministic() {
     // C has WaitForGo — playhead on D, no more auto-firing
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("D")));
     engine.tick(1.0);
-    assert_eq!(ops.borrow().len(), 3);
+    assert_eq!(ops.lock().unwrap().len(), 3);
 }
 
 /// Scenario: Placeholder cue in a Then chain completes immediately (invariant #9)
@@ -179,8 +178,8 @@ fn then_chains_are_deterministic() {
 /// Then P fires silently and completes immediately, triggering B
 #[test]
 fn placeholder_in_then_chain_completes_immediately() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::PlayNextWhenEnds),
@@ -192,7 +191,7 @@ fn placeholder_in_then_chain_completes_immediately() {
 
     engine.go(); // fires A, registers WhenEnds pending
 
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
 
     // Simulate A finishing
     ctl.finish(PlaybackHandle(1));
@@ -200,7 +199,7 @@ fn placeholder_in_then_chain_completes_immediately() {
     // Tick — A completed, fires P (placeholder, silent), P's PlayNext fires B
     engine.tick(0.033);
     assert_eq!(
-        *ops.borrow(),
+        *ops.lock().unwrap(),
         vec![AudioOp::Play("A".into()), AudioOp::Play("B".into())]
     );
 }

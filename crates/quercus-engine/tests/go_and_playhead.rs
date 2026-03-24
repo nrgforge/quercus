@@ -3,8 +3,7 @@ mod common;
 use common::{AudioOp, RecordingPlayback};
 use quercus_engine::CueEngine;
 use quercus_model::{Cue, CueId, CueList, Then};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 fn make_abc_list() -> CueList {
     CueList::new(vec![
@@ -17,8 +16,8 @@ fn make_abc_list() -> CueList {
 /// Scenario: GO fires the on-deck cue and advances the playhead
 #[test]
 fn go_fires_on_deck_cue_and_advances_playhead() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let mut engine = CueEngine::new(make_abc_list(), Box::new(playback));
 
@@ -26,15 +25,15 @@ fn go_fires_on_deck_cue_and_advances_playhead() {
 
     engine.go();
 
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("B")));
 }
 
 /// Scenario: GO works when locked (invariant #5)
 #[test]
 fn go_works_when_locked() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let mut engine = CueEngine::new(make_abc_list(), Box::new(playback));
     engine.lock();
@@ -42,32 +41,32 @@ fn go_works_when_locked() {
 
     engine.go();
 
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("B")));
 }
 
 /// Scenario: GO in edit view behaves identically to live view (invariant #3)
 #[test]
 fn go_behaves_identically_regardless_of_context() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let mut engine = CueEngine::new(make_abc_list(), Box::new(playback));
 
     engine.go();
-    assert_eq!(ops.borrow().len(), 1);
-    assert_eq!(ops.borrow()[0], AudioOp::Play("A".into()));
+    assert_eq!(ops.lock().unwrap().len(), 1);
+    assert_eq!(ops.lock().unwrap()[0], AudioOp::Play("A".into()));
 
     engine.go();
-    assert_eq!(ops.borrow().len(), 2);
-    assert_eq!(ops.borrow()[1], AudioOp::Play("B".into()));
+    assert_eq!(ops.lock().unwrap().len(), 2);
+    assert_eq!(ops.lock().unwrap()[1], AudioOp::Play("B".into()));
 }
 
 /// Scenario: GO on a placeholder cue with no sound (invariant #9)
 #[test]
 fn go_on_placeholder_cue_advances_playhead() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::placeholder(CueId::new("P"), Then::WaitForGo),
@@ -78,29 +77,29 @@ fn go_on_placeholder_cue_advances_playhead() {
 
     engine.go();
 
-    assert!(ops.borrow().is_empty());
+    assert!(ops.lock().unwrap().is_empty());
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("B")));
 }
 
 /// Scenario: Skip advances the playhead without firing
 #[test]
 fn skip_advances_without_firing() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let mut engine = CueEngine::new(make_abc_list(), Box::new(playback));
 
     engine.skip();
 
-    assert!(ops.borrow().is_empty());
+    assert!(ops.lock().unwrap().is_empty());
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("B")));
 }
 
 /// Scenario: GO at the end of the cue list
 #[test]
 fn go_at_end_of_cue_list() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("Z"), Then::WaitForGo),
@@ -110,6 +109,6 @@ fn go_at_end_of_cue_list() {
 
     engine.go();
 
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("Z".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("Z".into())]);
     assert!(engine.on_deck().is_none());
 }

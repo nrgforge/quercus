@@ -3,8 +3,7 @@ mod common;
 use common::{AudioOp, RecordingPlayback};
 use quercus_engine::CueEngine;
 use quercus_model::{Cue, CueId, CueList, Then};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Scenario: Lock prevents cue edits
 /// Given the lock is enabled
@@ -12,8 +11,8 @@ use std::rc::Rc;
 /// Then the action is prevented — the cue list is unchanged
 #[test]
 fn lock_prevents_cue_edits() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -39,8 +38,8 @@ fn lock_prevents_cue_edits() {
 /// Then the playback action executes normally (invariant #5)
 #[test]
 fn lock_does_not_prevent_playback() {
-    let ops = Rc::new(RefCell::new(Vec::new()));
-    let (playback, _ctl) = RecordingPlayback::new(Rc::clone(&ops));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let (playback, _ctl) = RecordingPlayback::new(Arc::clone(&ops));
 
     let cue_list = CueList::new(vec![
         Cue::new(CueId::new("A"), Then::WaitForGo),
@@ -53,7 +52,7 @@ fn lock_does_not_prevent_playback() {
 
     // GO works when locked
     engine.go();
-    assert_eq!(*ops.borrow(), vec![AudioOp::Play("A".into())]);
+    assert_eq!(*ops.lock().unwrap(), vec![AudioOp::Play("A".into())]);
     assert_eq!(engine.on_deck().map(|c| &c.id), Some(&CueId::new("B")));
 
     // Panic works when locked
