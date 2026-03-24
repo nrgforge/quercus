@@ -27,14 +27,35 @@ pub enum Then {
     PlayNextAfter(f64),
 }
 
+/// The shape of a fade's volume transition (domain model: Curve).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Curve {
+    Linear,
+}
+
+/// What a cue does when it fires (domain model: Cue Action).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum CueAction {
+    /// Play the cue's associated sound file.
+    PlaySound,
+    /// Hold position but produce no sound (invariant #9).
+    Placeholder,
+    /// Fade an active cue's volume to a target level over a duration.
+    Fade {
+        target: CueId,
+        target_volume: f64,
+        duration: f64,
+        curve: Curve,
+    },
+}
+
 /// A single action in a show (domain model: Cue).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cue {
     pub id: CueId,
     pub then: Then,
-    /// A placeholder cue holds position but has no sound (invariant #9).
-    pub is_placeholder: bool,
-    /// Wait time in seconds before the cue's sound begins, counted from trigger.
+    pub action: CueAction,
+    /// Wait time in seconds before the cue's action begins, counted from trigger.
     pub delay: f64,
 }
 
@@ -43,7 +64,7 @@ impl Cue {
         Self {
             id,
             then,
-            is_placeholder: false,
+            action: CueAction::PlaySound,
             delay: 0.0,
         }
     }
@@ -54,12 +75,27 @@ impl Cue {
         Self {
             id,
             then,
-            is_placeholder: true,
+            action: CueAction::Placeholder,
             delay: 0.0,
         }
     }
 
-    /// Create a cue with a delay before its sound plays.
+    /// Create a fade cue that targets an active cue's volume.
+    pub fn fade(id: CueId, then: Then, target: CueId, target_volume: f64, duration: f64, curve: Curve) -> Self {
+        Self {
+            id,
+            then,
+            action: CueAction::Fade { target, target_volume, duration, curve },
+            delay: 0.0,
+        }
+    }
+
+    /// Whether this cue is a placeholder (convenience for engine logic).
+    pub fn is_placeholder(&self) -> bool {
+        matches!(self.action, CueAction::Placeholder)
+    }
+
+    /// Create a cue with a delay before its action begins.
     pub fn with_delay(mut self, delay: f64) -> Self {
         self.delay = delay;
         self

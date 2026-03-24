@@ -186,12 +186,12 @@ impl CueEngine {
         };
 
         // Snapshot playhead before first active cue (for panic reset)
-        if self.active_cues.is_empty() && !cue.is_placeholder {
+        if self.active_cues.is_empty() && !cue.is_placeholder() {
             self.pre_active_playhead = Some(index);
         }
 
         let then = cue.then.clone();
-        let is_placeholder = cue.is_placeholder;
+        let is_placeholder = cue.is_placeholder();
         let delay = cue.delay;
 
         // Play audio — immediately or after delay
@@ -248,7 +248,7 @@ impl CueEngine {
     /// Actually play a cue's audio (called immediately or after delay expires).
     fn play_cue_audio(&mut self, index: usize) -> Option<PlaybackHandle> {
         let cue = self.cue_list.get(index)?;
-        if cue.is_placeholder {
+        if cue.is_placeholder() {
             return None;
         }
         self.playback.play(cue).ok().map(|h| {
