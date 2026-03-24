@@ -58,9 +58,11 @@ The `SpeakerOutput` trait lives here because it defines the output contract that
 **Depends on:** Cue Model (for types), Audio Playback (to execute audio operations)
 **Depended on by:** IPC Bridge
 
-This is the heart of Quercus. When GO fires, the engine: reads the on-deck cue from the playhead, dispatches audio operations to Audio Playback, advances the playhead (scoped to the innermost active "in order" group per ADR-005), and evaluates Then behavior to determine if a chain continues. Panic delegates fade-stop-all to Audio Playback. Lock state lives here — edit commands (Reorder, property changes) are rejected when locked; playback commands (GO, Panic, Stop, Pause, Resume) always pass (invariant #5).
+This is the heart of Quercus. The engine is **tick-driven**: the IPC Bridge calls `tick(elapsed)` at ~30Hz, and the engine polls Audio Playback handles for state and position, detects completions, fires Then chains, and advances timers. Commands (GO, Panic, Skip) are immediate; reactive behavior (Then chains, Delay timers, fade completion) resolves on tick. This split — commands are instant, reactions are polled — aligns with kira's lock-free atomic polling model (no callbacks from the audio thread).
 
-The engine exposes a query interface for current state: on-deck cue, all active cues with positions/levels (queried from Audio Playback), lock state. This is what the IPC Bridge polls for 30Hz streaming.
+When GO fires, the engine: reads the on-deck cue from the playhead, dispatches audio operations to Audio Playback, advances the playhead (scoped to the innermost active "in order" group per ADR-005), and evaluates Then behavior. `PlayNext` fires immediately on GO (same tick). `PlayNextWhenEnds` and `PlayNextAfter` are deferred — they resolve when `tick()` detects the completion or timer expiry. Panic delegates fade-stop-all to Audio Playback. Lock state lives here — edit commands (Reorder, property changes) are rejected when locked; playback commands (GO, Panic, Stop, Pause, Resume) always pass (invariant #5).
+
+The engine exposes a query interface for current state: on-deck cue, all active cues with positions/levels (queried from Audio Playback), lock state, panic state. `tick()` returns a `CueEngineState` snapshot — this is what the IPC Bridge streams to the frontend at 30Hz.
 
 ### Module: Show File
 **Purpose:** Persists and loads show data as a `.quercus` directory bundle, and manages the per-show sound library.
@@ -185,10 +187,15 @@ Frontend → IPC Bridge → Cue Engine → Audio Playback
 **Owned by:** Cue Model defines all types; Cue Engine consumes them.
 
 ### Cue Engine → Audio Playback
-**Protocol:** Method calls on an Audio Playback interface. Cue Engine calls `play(sound, trim, volume)`, `stop(handle)`, `fade(handle, target, duration, curve)`, etc.
-**Shared types:** `Sound`, `Trim`, `Fade`, `Curve` from Cue Model. Audio Playback returns opaque `PlaybackHandle` identifiers that Cue Engine stores in Active Cue tracking.
+**Protocol:** Method calls on an `AudioPlayback` trait. Two categories:
+- **Commands** (called by engine in response to operator actions): `play(cue) → PlaybackHandle`, `fade_out(handle, duration)`, `stop(handle)`
+- **Queries** (called by engine on tick to poll audio state): `state(handle) → PlaybackState`, `position(handle) → f64` (seconds)
+
+Commands are fire-and-forget. Queries are lock-free reads (kira uses atomics — no contention with the audio thread). The engine polls queries at ~30Hz via `tick()` to detect completions (for Then chains) and report positions (for UI).
+
+**Shared types:** `PlaybackHandle` (opaque u64), `PlaybackState` (Playing, Pausing, Paused, Stopping, Stopped). Cue Model types (`Sound`, `Trim`, `Fade`, `Curve`) cross this boundary for play configuration.
 **Error handling:** Audio failures (file not found, decode error, device lost) return errors. Cue Engine logs and continues — a single failed cue must not halt the cueing state machine.
-**Owned by:** Audio Playback defines the playback interface; Cue Engine is the caller.
+**Owned by:** Cue Engine defines the `AudioPlayback` trait; Audio Playback implements it wrapping kira.
 
 ### Audio Playback → Cue Model
 **Protocol:** Direct Rust imports — Audio Playback reads Sound, Trim, Fade, Curve types to configure kira playback.
@@ -288,3 +295,4 @@ See [`./docs/roadmap.md`](./docs/roadmap.md) for the current roadmap — work pa
 | # | Date | What Changed | Trigger | Provenance | Status |
 |---|------|-------------|---------|------------|--------|
 | 1 | 2026-03-23 | Added React + TypeScript constraint, Storybook/Playwright/axe-core constraint to Architectural Drivers; Frontend module updated to specify React | ADR-007, ADR-008 | Product Discovery §Emergency Operator; ADR-001 deferred choice | Applied |
+| 2 | 2026-03-23 | Cue Engine is now tick-driven (~30Hz). AudioPlayback trait expanded with `state(handle)` and `position(handle)` queries. Then chains resolve reactively on tick, not synchronously on GO. Integration contract updated. | Build: Then scenario group requires completion detection; kira spike confirmed polling model | Invariant #8 (deterministic chains); ADR-002 (kira) | Applied |

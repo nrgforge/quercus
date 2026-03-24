@@ -1,15 +1,28 @@
-use quercus_model::{Cue, CueList};
+use quercus_model::{Cue, CueList, Then};
 
 /// Opaque handle to a playing sound, returned by AudioPlayback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlaybackHandle(pub u64);
 
+/// Playback state reported by Audio Playback on poll.
+/// Mirrors kira's PlaybackState (the subset the engine cares about).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackState {
+    Playing,
+    Stopped,
+}
+
 /// Trait abstracting audio operations (system design: Cue Engine → Audio Playback).
-/// The engine calls this to play sounds; the real implementation wraps kira.
+/// Commands: play, fade_out, stop. Queries: state, position.
+/// The real implementation wraps kira; queries are lock-free atomic reads.
 pub trait AudioPlayback {
+    // Commands
     fn play(&self, cue: &Cue) -> Result<PlaybackHandle, String>;
     fn fade_out(&self, handle: PlaybackHandle, duration: f64) -> Result<(), String>;
     fn stop(&self, handle: PlaybackHandle) -> Result<(), String>;
+    // Queries (polled on tick)
+    fn state(&self, handle: PlaybackHandle) -> PlaybackState;
+    fn position(&self, handle: PlaybackHandle) -> f64;
 }
 
 /// Panic state — Normal or Fading (double-tap escalation).
@@ -19,14 +32,24 @@ pub enum PanicState {
     Fading,
 }
 
-/// An active cue — currently playing, tracked for panic.
+/// An active cue — currently playing, tracked for panic and Then resolution.
 #[derive(Debug, Clone)]
 struct ActiveCue {
     handle: PlaybackHandle,
 }
 
+/// A pending Then action waiting to resolve on a future tick.
+#[derive(Debug, Clone)]
+enum PendingThen {
+    /// Fire the next cue when the active cue at this handle finishes.
+    WhenEnds { handle: PlaybackHandle, next_index: usize },
+    /// Fire the next cue after a duration (seconds) from trigger time.
+    After { remaining: f64, next_index: usize },
+}
+
 /// The cueing state machine (domain model: Cue Engine).
-/// Processes GO, advances the playhead, tracks active cues.
+/// Tick-driven: commands (GO, Panic) are immediate; reactive behavior
+/// (Then chains, Delay timers) resolves when tick() polls audio state.
 pub struct CueEngine {
     cue_list: CueList,
     playhead: usize,
@@ -38,6 +61,8 @@ pub struct CueEngine {
     /// Playhead position before the first GO that produced active cues.
     /// Used to reset after panic resolves.
     pre_active_playhead: Option<usize>,
+    /// Then actions waiting to resolve on a future tick.
+    pending_thens: Vec<PendingThen>,
 }
 
 impl CueEngine {
@@ -51,6 +76,7 @@ impl CueEngine {
             panic_state: PanicState::Normal,
             panic_fade_duration: 3.0,
             pre_active_playhead: None,
+            pending_thens: Vec::new(),
         }
     }
 
@@ -71,19 +97,124 @@ impl CueEngine {
 
     /// Fire the on-deck cue and advance the playhead (invariant #1).
     /// GO is unconditional — works regardless of lock state or view (invariants #1, #5).
+    /// If the fired cue has Then::PlayNext, the next cue fires immediately (same call).
     pub fn go(&mut self) {
-        if let Some(cue) = self.cue_list.get(self.playhead) {
-            // Snapshot playhead before first active cue (for panic reset)
-            if self.active_cues.is_empty() && !cue.is_placeholder {
-                self.pre_active_playhead = Some(self.playhead);
-            }
-            // Placeholder cues fire silently — no audio (invariant #9)
-            if !cue.is_placeholder {
-                if let Ok(handle) = self.playback.play(cue) {
-                    self.active_cues.push(ActiveCue { handle });
+        self.fire_at_playhead();
+    }
+
+    /// Process time-dependent behavior: poll audio handles, resolve Then chains,
+    /// advance timers. Called by the IPC Bridge at ~30Hz.
+    pub fn tick(&mut self, elapsed: f64) {
+        // Drain completed active cues
+        self.active_cues.retain(|active| {
+            self.playback.state(active.handle) != PlaybackState::Stopped
+        });
+
+        // Resolve pending Then actions
+        let mut to_fire: Vec<usize> = Vec::new();
+
+        self.pending_thens.retain_mut(|pending| {
+            match pending {
+                PendingThen::WhenEnds { handle, next_index } => {
+                    if self.playback.state(*handle) == PlaybackState::Stopped {
+                        to_fire.push(*next_index);
+                        false // remove from pending
+                    } else {
+                        true // keep waiting
+                    }
+                }
+                PendingThen::After { remaining, next_index } => {
+                    *remaining -= elapsed;
+                    if *remaining <= 0.0 {
+                        to_fire.push(*next_index);
+                        false
+                    } else {
+                        true
+                    }
                 }
             }
-            self.playhead += 1;
+        });
+
+        // Fire any cues that resolved this tick
+        for index in to_fire {
+            self.fire_cue_at(index);
+        }
+    }
+
+    /// Fire the cue at the current playhead and advance it.
+    /// Handles Then::PlayNext by chaining immediately.
+    fn fire_at_playhead(&mut self) {
+        if self.playhead >= self.cue_list.len() {
+            return;
+        }
+        let index = self.playhead;
+        self.playhead += 1;
+        self.fire_cue_at(index);
+    }
+
+    /// Fire a specific cue by index (used by GO, Then chains, and tick resolution).
+    fn fire_cue_at(&mut self, index: usize) {
+        let cue = match self.cue_list.get(index) {
+            Some(c) => c,
+            None => return,
+        };
+
+        // Snapshot playhead before first active cue (for panic reset)
+        if self.active_cues.is_empty() && !cue.is_placeholder {
+            self.pre_active_playhead = Some(index);
+        }
+
+        let then = cue.then.clone();
+        let is_placeholder = cue.is_placeholder;
+
+        // Placeholder cues fire silently — no audio (invariant #9)
+        let handle = if !is_placeholder {
+            self.playback.play(cue).ok().map(|h| {
+                self.active_cues.push(ActiveCue { handle: h });
+                h
+            })
+        } else {
+            None
+        };
+
+        // Evaluate Then behavior
+        let next_index = index + 1;
+        if next_index >= self.cue_list.len() {
+            return; // no next cue to chain to
+        }
+
+        match then {
+            Then::WaitForGo => {
+                // Advance playhead to next — operator must press GO
+                // (playhead already advanced by fire_at_playhead for GO;
+                //  for chains, set it so the operator can continue from here)
+                self.playhead = next_index;
+            }
+            Then::PlayNext => {
+                // Fire immediately — same tick, recursive
+                self.playhead = next_index + 1;
+                self.fire_cue_at(next_index);
+            }
+            Then::PlayNextWhenEnds => {
+                self.playhead = next_index;
+                if let Some(h) = handle {
+                    self.pending_thens.push(PendingThen::WhenEnds {
+                        handle: h,
+                        next_index,
+                    });
+                } else {
+                    // Placeholder completes immediately — fire next now (invariant #9)
+                    self.playhead = next_index + 1;
+                    self.fire_cue_at(next_index);
+                }
+            }
+            Then::PlayNextAfter(duration) => {
+                self.playhead = next_index;
+                self.pending_thens.push(PendingThen::After {
+                    remaining: duration,
+                    next_index,
+                });
+            }
         }
     }
 
@@ -106,6 +237,7 @@ impl CueEngine {
                     let _ = self.playback.stop(active.handle);
                 }
                 self.active_cues.clear();
+                self.pending_thens.clear();
                 // Reset playhead to where it was before the active sequence
                 if let Some(pos) = self.pre_active_playhead.take() {
                     self.playhead = pos;
