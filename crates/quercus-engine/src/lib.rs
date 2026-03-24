@@ -56,6 +56,19 @@ struct PendingDelay {
     remaining: f64,
 }
 
+/// A group waiting for all its children to complete before firing its Then (ADR-005).
+#[derive(Debug, Clone)]
+struct PendingGroupCompletion {
+    /// Handles of children that must all be Stopped.
+    child_handles: Vec<PlaybackHandle>,
+    /// The group's Then behavior — fires when all children complete.
+    then: Then,
+    /// Index of the next cue after the group (in the parent scope).
+    next_index: usize,
+    /// Scope depth of the parent (where the next cue lives).
+    scope_depth: usize,
+}
+
 /// An active "in order" group scope — scopes the playhead to the group's children (ADR-005).
 #[derive(Debug, Clone)]
 struct GroupScope {
@@ -83,6 +96,8 @@ pub struct CueEngine {
     pending_delays: Vec<PendingDelay>,
     /// Stack of active "in order" group scopes. Innermost scope is last.
     group_stack: Vec<GroupScope>,
+    /// Groups waiting for all children to complete before their Then fires.
+    pending_groups: Vec<PendingGroupCompletion>,
 }
 
 impl CueEngine {
@@ -99,6 +114,7 @@ impl CueEngine {
             pending_thens: Vec::new(),
             pending_delays: Vec::new(),
             group_stack: Vec::new(),
+            pending_groups: Vec::new(),
         }
     }
 
@@ -180,6 +196,39 @@ impl CueEngine {
         // Fire any cues that resolved this tick
         for (index, scope_depth) in to_fire {
             self.fire_at_index_in_scope(index, scope_depth);
+        }
+
+        // Resolve pending group completions — fire group's Then when all children done
+        let mut groups_to_fire: Vec<(Then, usize, usize)> = Vec::new();
+        self.pending_groups.retain(|pg| {
+            let all_done = pg.child_handles.iter().all(|h| {
+                self.playback.state(*h) == PlaybackState::Stopped
+            });
+            if all_done {
+                groups_to_fire.push((pg.then.clone(), pg.next_index, pg.scope_depth));
+                false
+            } else {
+                true
+            }
+        });
+        for (then, next_index, scope_depth) in groups_to_fire {
+            match then {
+                Then::WaitForGo => {}
+                Then::PlayNext => {
+                    self.fire_at_index_in_scope(next_index, scope_depth);
+                }
+                Then::PlayNextWhenEnds => {
+                    // For groups, WhenEnds = same as PlayNext (group completes = all done)
+                    self.fire_at_index_in_scope(next_index, scope_depth);
+                }
+                Then::PlayNextAfter(duration) => {
+                    self.pending_thens.push(PendingThen::After {
+                        remaining: duration,
+                        next_index,
+                        scope_depth,
+                    });
+                }
+            }
         }
     }
 
@@ -286,9 +335,29 @@ impl CueEngine {
             CueAction::Group { mode, children } => {
                 match mode {
                     GroupMode::AllAtOnce => {
-                        // Fire all children immediately
+                        // Fire all children immediately, tracking new handles
+                        let before = self.active_cues.len();
                         for child in children.clone() {
                             self.fire_cue(child, 0);
+                        }
+                        // If group's Then requires completion, register pending
+                        if !matches!(cue.then, Then::WaitForGo) {
+                            let child_handles: Vec<PlaybackHandle> = self.active_cues[before..]
+                                .iter()
+                                .map(|a| a.handle)
+                                .collect();
+                            let next_index = index_in_scope + 1;
+                            let scope_cues_len = self.current_scope_cues().len();
+                            if next_index < scope_cues_len && !child_handles.is_empty() {
+                                self.pending_groups.push(PendingGroupCompletion {
+                                    child_handles,
+                                    then: cue.then.clone(),
+                                    next_index,
+                                    scope_depth,
+                                });
+                                self.set_current_playhead(next_index);
+                                return; // Then deferred to group completion
+                            }
                         }
                     }
                     GroupMode::InOrder => {
@@ -396,6 +465,7 @@ impl CueEngine {
                 self.active_cues.clear();
                 self.pending_thens.clear();
                 self.pending_delays.clear();
+                self.pending_groups.clear();
                 self.group_stack.clear();
                 // Reset playhead to where it was before the active sequence
                 if let Some(pos) = self.pre_active_playhead.take() {
