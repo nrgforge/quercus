@@ -47,6 +47,13 @@ enum PendingThen {
     After { remaining: f64, next_index: usize },
 }
 
+/// A cue whose audio is waiting for its delay to expire before playing.
+#[derive(Debug, Clone)]
+struct PendingDelay {
+    cue_index: usize,
+    remaining: f64,
+}
+
 /// The cueing state machine (domain model: Cue Engine).
 /// Tick-driven: commands (GO, Panic) are immediate; reactive behavior
 /// (Then chains, Delay timers) resolves when tick() polls audio state.
@@ -63,6 +70,8 @@ pub struct CueEngine {
     pre_active_playhead: Option<usize>,
     /// Then actions waiting to resolve on a future tick.
     pending_thens: Vec<PendingThen>,
+    /// Cues waiting for their delay to expire before audio plays.
+    pending_delays: Vec<PendingDelay>,
 }
 
 impl CueEngine {
@@ -77,6 +86,7 @@ impl CueEngine {
             panic_fade_duration: 3.0,
             pre_active_playhead: None,
             pending_thens: Vec::new(),
+            pending_delays: Vec::new(),
         }
     }
 
@@ -103,12 +113,27 @@ impl CueEngine {
     }
 
     /// Process time-dependent behavior: poll audio handles, resolve Then chains,
-    /// advance timers. Called by the IPC Bridge at ~30Hz.
+    /// advance delays and timers. Called by the IPC Bridge at ~30Hz.
     pub fn tick(&mut self, elapsed: f64) {
         // Drain completed active cues
         self.active_cues.retain(|active| {
             self.playback.state(active.handle) != PlaybackState::Stopped
         });
+
+        // Resolve pending delays — play audio when delay expires
+        let mut delayed_ready: Vec<usize> = Vec::new();
+        self.pending_delays.retain_mut(|pd| {
+            pd.remaining -= elapsed;
+            if pd.remaining <= 0.0 {
+                delayed_ready.push(pd.cue_index);
+                false
+            } else {
+                true
+            }
+        });
+        for index in delayed_ready {
+            self.play_cue_audio(index);
+        }
 
         // Resolve pending Then actions
         let mut to_fire: Vec<usize> = Vec::new();
@@ -118,9 +143,9 @@ impl CueEngine {
                 PendingThen::WhenEnds { handle, next_index } => {
                     if self.playback.state(*handle) == PlaybackState::Stopped {
                         to_fire.push(*next_index);
-                        false // remove from pending
+                        false
                     } else {
-                        true // keep waiting
+                        true
                     }
                 }
                 PendingThen::After { remaining, next_index } => {
@@ -153,6 +178,7 @@ impl CueEngine {
     }
 
     /// Fire a specific cue by index (used by GO, Then chains, and tick resolution).
+    /// Handles delay: if the cue has a delay, audio is deferred but Then evaluates immediately.
     fn fire_cue_at(&mut self, index: usize) {
         let cue = match self.cue_list.get(index) {
             Some(c) => c,
@@ -166,15 +192,20 @@ impl CueEngine {
 
         let then = cue.then.clone();
         let is_placeholder = cue.is_placeholder;
+        let delay = cue.delay;
 
-        // Placeholder cues fire silently — no audio (invariant #9)
-        let handle = if !is_placeholder {
-            self.playback.play(cue).ok().map(|h| {
-                self.active_cues.push(ActiveCue { handle: h });
-                h
-            })
+        // Play audio — immediately or after delay
+        let handle = if is_placeholder {
+            None // Placeholder cues fire silently (invariant #9)
+        } else if delay > 0.0 {
+            // Defer audio until delay expires
+            self.pending_delays.push(PendingDelay {
+                cue_index: index,
+                remaining: delay,
+            });
+            None // no handle yet — audio hasn't started
         } else {
-            None
+            self.play_cue_audio(index)
         };
 
         // Evaluate Then behavior
@@ -185,13 +216,9 @@ impl CueEngine {
 
         match then {
             Then::WaitForGo => {
-                // Advance playhead to next — operator must press GO
-                // (playhead already advanced by fire_at_playhead for GO;
-                //  for chains, set it so the operator can continue from here)
                 self.playhead = next_index;
             }
             Then::PlayNext => {
-                // Fire immediately — same tick, recursive
                 self.playhead = next_index + 1;
                 self.fire_cue_at(next_index);
             }
@@ -203,7 +230,7 @@ impl CueEngine {
                         next_index,
                     });
                 } else {
-                    // Placeholder completes immediately — fire next now (invariant #9)
+                    // Placeholder or delayed cue — completes immediately for chaining (invariant #9)
                     self.playhead = next_index + 1;
                     self.fire_cue_at(next_index);
                 }
@@ -216,6 +243,18 @@ impl CueEngine {
                 });
             }
         }
+    }
+
+    /// Actually play a cue's audio (called immediately or after delay expires).
+    fn play_cue_audio(&mut self, index: usize) -> Option<PlaybackHandle> {
+        let cue = self.cue_list.get(index)?;
+        if cue.is_placeholder {
+            return None;
+        }
+        self.playback.play(cue).ok().map(|h| {
+            self.active_cues.push(ActiveCue { handle: h });
+            h
+        })
     }
 
     /// Panic — fade or hard-stop all active cues (invariant #2).
@@ -238,6 +277,7 @@ impl CueEngine {
                 }
                 self.active_cues.clear();
                 self.pending_thens.clear();
+                self.pending_delays.clear();
                 // Reset playhead to where it was before the active sequence
                 if let Some(pos) = self.pre_active_playhead.take() {
                     self.playhead = pos;

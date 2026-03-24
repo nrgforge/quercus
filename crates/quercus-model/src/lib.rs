@@ -34,6 +34,8 @@ pub struct Cue {
     pub then: Then,
     /// A placeholder cue holds position but has no sound (invariant #9).
     pub is_placeholder: bool,
+    /// Wait time in seconds before the cue's sound begins, counted from trigger.
+    pub delay: f64,
 }
 
 impl Cue {
@@ -42,6 +44,7 @@ impl Cue {
             id,
             then,
             is_placeholder: false,
+            delay: 0.0,
         }
     }
 
@@ -52,7 +55,14 @@ impl Cue {
             id,
             then,
             is_placeholder: true,
+            delay: 0.0,
         }
+    }
+
+    /// Create a cue with a delay before its sound plays.
+    pub fn with_delay(mut self, delay: f64) -> Self {
+        self.delay = delay;
+        self
     }
 }
 
