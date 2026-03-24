@@ -324,4 +324,14 @@ impl CueEngine {
     pub fn is_locked(&self) -> bool {
         self.locked
     }
+
+    /// Remove a cue by index. Fails if the cue list is locked (invariant #5).
+    pub fn remove_cue(&mut self, index: usize) -> Result<Cue, String> {
+        if self.locked {
+            return Err("cue list is locked".into());
+        }
+        self.cue_list
+            .remove(index)
+            .ok_or_else(|| "index out of bounds".into())
+    }
 }

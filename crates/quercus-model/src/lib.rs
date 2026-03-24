@@ -128,6 +128,15 @@ impl CueList {
     pub fn get(&self, index: usize) -> Option<&Cue> {
         self.cues.get(index)
     }
+
+    /// Remove the cue at the given index. Returns the removed cue.
+    pub fn remove(&mut self, index: usize) -> Option<Cue> {
+        if index < self.cues.len() {
+            Some(self.cues.remove(index))
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(test)]
